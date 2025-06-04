@@ -1,120 +1,86 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pl">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>czaryz.pl</title>
+    <!-- Google Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700&display=swap" rel="stylesheet">
     <style>
-        body {
+        * {
             margin: 0;
-            font-family: 'Arial', sans-serif;
-            background: linear-gradient(to bottom, #e3f2fd, #fff);
-            height: 300vh; /* Reduced height for accessibility */
-            overflow-x: hidden;
+            padding: 0;
+            box-sizing: border-box;
         }
 
-        .scroll-indicator {
-            position: fixed;
-            bottom: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            font-size: 1rem;
-            color: #555;
-            animation: fade-in-out 2s infinite;
-            pointer-events: none;
+        body {
+            font-family: 'Montserrat', sans-serif;
+            background: linear-gradient(135deg, #1e3c72, #2a5298);
+            color: #ffffff;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
         }
 
-        .hidden-message {
+        .container {
+            max-width: 480px;
+            padding: 20px;
+        }
+
+        .logo {
+            font-size: 2.5rem;
+            font-weight: 700;
+            margin-bottom: 12px;
+            letter-spacing: 1px;
+        }
+
+        h1 {
             font-size: 2rem;
-            position: absolute;
-            left: 50%;
-            transform: translateX(-50%);
-            opacity: 0; /* Initially hidden */
-            transition: opacity 1s ease-out, transform 1s ease-out;
-            text-shadow: 2px 2px 5px rgba(0, 0, 0, 0.2);
+            margin-bottom: 8px;
         }
 
-        .hidden-message.visible {
-            opacity: 1; /* Fade-in effect */
-            transform: translateX(-50%) translateY(-20px); /* Slide up slightly */
+        p {
+            font-size: 1rem;
+            margin-bottom: 20px;
+            opacity: 0.9;
         }
 
-        /* Position the messages at appropriate scroll depths */
-        #message-1 {
-            top: 100vh; /* Position 1/3 down the page */
-            color: #1e88e5; /* Blue */
-        }
-
-        #message-2 {
-            top: 200vh; /* Position 2/3 down the page */
-            color: #43a047; /* Green */
-        }
-
-        #message-3 {
-            top: 250vh; /* Near the end, but not at the very bottom */
-            color: #e53935; /* Red */
-        }
-
-        /* Sparkling star background for a magical effect */
-        @keyframes sparkle {
-            0% { opacity: 0.3; transform: translateY(0); }
-            50% { opacity: 1; transform: translateY(-10px); }
-            100% { opacity: 0.3; transform: translateY(0); }
-        }
-
-        .sparkle {
-            position: fixed;
-            width: 6px;
-            height: 6px;
-            background: white;
+        .loader {
+            width: 60px;
+            height: 60px;
+            border: 6px solid rgba(255, 255, 255, 0.2);
+            border-top: 6px solid #ffffff;
             border-radius: 50%;
-            box-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
-            animation: sparkle 3s infinite ease-in-out;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
         }
 
-        /* Spread sparkles randomly */
-        .sparkle:nth-child(1) { top: 10%; left: 20%; animation-delay: 0s; }
-        .sparkle:nth-child(2) { top: 30%; left: 70%; animation-delay: 1s; }
-        .sparkle:nth-child(3) { top: 50%; left: 40%; animation-delay: 2s; }
-        .sparkle:nth-child(4) { top: 80%; left: 60%; animation-delay: 1.5s; }
-        .sparkle:nth-child(5) { top: 70%; left: 10%; animation-delay: 2.5s; }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
 
-        @keyframes fade-in-out {
-            0%, 100% { opacity: 0.5; }
-            50% { opacity: 1; }
+        @media (max-width: 400px) {
+            .logo {
+                font-size: 2rem;
+            }
+            h1 {
+                font-size: 1.75rem;
+            }
+            .loader {
+                width: 50px;
+                height: 50px;
+                border-width: 5px;
+            }
         }
     </style>
 </head>
 <body>
-<!-- Sparkles for a magical scrolling effect -->
-<div class="sparkle"></div>
-<div class="sparkle"></div>
-<div class="sparkle"></div>
-<div class="sparkle"></div>
-<div class="sparkle"></div>
-
-<!-- Scroll indicator -->
-<div class="scroll-indicator">✨ Skroluj dalej aby zobaczyć więcej! ✨</div>
-
-<!-- Hidden messages -->
-<div class="hidden-message" id="message-1">Jacek</div>
-<div class="hidden-message" id="message-2">Kamil</div>
-<div class="hidden-message" id="message-3">Nadchodzi więcej</div>
-
-<script>
-    // JavaScript to detect when messages enter the viewport
-    document.addEventListener('scroll', function () {
-        const messages = document.querySelectorAll('.hidden-message');
-
-        messages.forEach(message => {
-            const rect = message.getBoundingClientRect();
-
-            // Check if the message is in the viewport
-            if (rect.top < window.innerHeight && rect.bottom > 0) {
-                message.classList.add('visible');
-            }
-        });
-    });
-</script>
+<div class="container">
+    <div class="logo">czaryz.pl</div>
+    <h1>Strona w budowie</h1>
+    <div class="loader"></div>
+</div>
 </body>
 </html>
