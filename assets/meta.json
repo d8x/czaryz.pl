@@ -18,12 +18,28 @@
   "cell": 2.0,
   "x0": -831,
   "z0": -809,
-  "texture": "terrain_ortho.jpg"
+  "texture": "terrain_ortho.jpg",
+  "textures": {
+   "low": "terrain_ortho_2048.jpg",
+   "high": {
+    "cols": 2,
+    "rows": 2,
+    "files": [
+     "terrain_ortho_r0c0.jpg",
+     "terrain_ortho_r0c1.jpg",
+     "terrain_ortho_r1c0.jpg",
+     "terrain_ortho_r1c1.jpg"
+    ]
+   }
+  }
  },
  "spawn": {
   "x": -8.49,
   "z": 20.68,
   "yaw": 1.2335
+ },
+ "trees": {
+  "stride": 6
  },
  "files": {
   "buildings": "buildings.glb",
@@ -33,5 +49,5 @@
   "places": "places.json"
  },
  "attribution": "Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors",
- "generated": "2026-12-15T10:48:42+00:00"
+ "generated": "2026-12-15T11:30:44+00:00"
 }
