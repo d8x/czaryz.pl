@@ -1,3 +1,4 @@
+import type { Quality } from './quality';
 import * as THREE from 'three';
 import type { Road } from './assets';
 import type { Heightmap } from './terrain';
@@ -26,7 +27,7 @@ const COLORS: Record<string, THREE.Color> = {
   path: new THREE.Color(0x9a8260),
 };
 
-export function buildRoads(roads: Road[], hm: Heightmap): THREE.Mesh {
+export function buildRoads(roads: Road[], hm: Heightmap, _q?: Quality): THREE.Mesh {
   const pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [], cross: number[] = [], dirt: number[] = [];
   for (const r of roads) {
     const pts = r.pts;

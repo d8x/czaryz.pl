@@ -1,3 +1,4 @@
+import type { Quality } from './quality';
 import * as THREE from 'three';
 import type { Assets } from './assets';
 
@@ -44,7 +45,7 @@ export class Heightmap {
   }
 }
 
-export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer): THREE.Mesh {
+export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, _q?: Quality): THREE.Mesh {
   const { cols, rows, cell, x0, z0 } = a.meta.terrain;
   const W = (cols - 1) * cell, Hh = (rows - 1) * cell;
   const n = cols * rows;

@@ -1,3 +1,4 @@
+import type { Quality } from './quality';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BuildingInfo } from './assets';
@@ -221,7 +222,7 @@ function computeWallLengths(g: THREE.BufferGeometry, bAttr: THREE.BufferAttribut
 
 export interface BuildingsResult { group: THREE.Group; walls?: THREE.Mesh; roofs?: THREE.Mesh }
 
-export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[]): Promise<BuildingsResult> {
+export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], _q?: Quality): Promise<BuildingsResult> {
   const gltf = await new GLTFLoader().parseAsync(glb, '');
   const lookup = makeLookup(infos);
   const group = new THREE.Group();

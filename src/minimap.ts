@@ -9,9 +9,17 @@ export class Minimap {
   private hud = document.getElementById('hud')!;
   bigOpen = false;
   private acc = 0;
-  constructor(private a: Assets) {}
+  constructor(private a: Assets) {
+    this.bigClose.addEventListener('click', () => this.toggleBig(false));
+    this.big.addEventListener('click', () => { if (document.body.classList.contains('mobile')) this.toggleBig(false); });
+  }
   show(v: boolean) { this.hud.style.display = v ? 'block' : 'none'; }
-  toggleBig(v = !this.bigOpen) { this.bigOpen = v; this.big.style.display = v ? 'block' : 'none'; }
+  private bigClose = document.getElementById('bigclose')!;
+  toggleBig(v = !this.bigOpen) {
+    this.bigOpen = v;
+    this.big.style.display = v ? 'block' : 'none';
+    this.bigClose.style.display = v && document.body.classList.contains('mobile') ? 'block' : 'none';
+  }
 
   private draw(cv: HTMLCanvasElement, px: number, pz: number, yaw: number, northUp: boolean, metersAcross: number) {
     const ctx = cv.getContext('2d')!;
