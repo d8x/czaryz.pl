@@ -11,6 +11,7 @@ import { Minimap } from './minimap';
 import { detectQuality } from './quality';
 import { TouchControls } from './touch';
 import { FpsWatch, applyBodyClasses, setupContextLoss, setupQualityControl, setupRotateHint, tryFullscreen } from './ui';
+import { createGfx } from './graphics';
 
 const q = new URLSearchParams(location.search);
 const assetsDir = /^[\w.-]+$/.test(q.get('assets') ?? '') ? q.get('assets')! : 'assets';
@@ -50,13 +51,13 @@ async function main() {
   let minY = Infinity;
   for (let i = 0; i < assets.heights.length; i++) if (assets.heights[i] < minY) minY = assets.heights[i];
   const env = buildEnv(scene, minY, quality);
-  if (scene.fog instanceof THREE.FogExp2) scene.fog.density = quality.fogDensity;
-  env.sun.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
-  scene.add(buildTerrain(assets, renderer, quality));
+  const terrain = buildTerrain(assets, renderer, quality);
+  scene.add(terrain);
   scene.add(buildRoads(assets.roads, hm, quality));
   const b = await buildBuildings(assets.glb, assets.buildings, quality);
   scene.add(b.group);
-  scene.add(buildTrees(assets.trees, quality));
+  scene.add(buildTrees(assets.trees, meta, quality));
+  await terrain.userData.ready;
 
   const g = { scene, camera, renderer, quality } as Record<string, unknown>;
   (window as unknown as Record<string, unknown>).__g = g;
@@ -70,6 +71,7 @@ async function main() {
   const showRotateHint = setupRotateHint();
   const fpsWatch = new FpsWatch(quality);
   let touchActive = false; // mobile: walking (no pointer lock involved)
+  const gfx = createGfx(scene, renderer, camera, assets, quality);
 
   const stats = $('stats');
   let statsOn = q.get('stats') === '1';
@@ -128,7 +130,8 @@ async function main() {
     player.update(dt, quality.mobile ? touchActive : locked || autostart);
     if (running && (quality.mobile ? touchActive : locked || autostart)) fpsWatch.tick();
     env.update(camera.position);
-    renderer.render(scene, camera);
+    gfx.update(dt, camera.position);
+    gfx.render();
     minimap.update(dt, player.pos.x, player.pos.z, player.yaw);
     frames++; tAcc += dt;
     if (tAcc >= 0.5) {

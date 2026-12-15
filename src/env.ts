@@ -1,33 +1,42 @@
-import type { Quality } from './quality';
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import type { Quality } from './quality';
+import { wind } from './gfx';
 
 export interface Env { sun: THREE.DirectionalLight; update(center: THREE.Vector3): void }
 
-export function buildEnv(scene: THREE.Scene, minY: number, _q?: Quality): Env {
-  const fogColor = new THREE.Color(0xb9cfe2);
-  scene.fog = new THREE.FogExp2(fogColor, 0.0024);
+export function buildEnv(scene: THREE.Scene, minY: number, q: Quality): Env {
+  const fogColor = new THREE.Color(0xc2d3e2); // = the haze colour at the horizon of the sky below
+  scene.fog = new THREE.FogExp2(fogColor, q.fogDensity);
 
   const sky = new Sky();
   sky.scale.setScalar(4000);
   const u = sky.material.uniforms;
-  u.turbidity.value = 4;
-  u.rayleigh.value = 1.4;
-  u.mieCoefficient.value = 0.004;
-  u.mieDirectionalG.value = 0.8;
-  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 50), THREE.MathUtils.degToRad(23)) // sun from SSE (azimuth ~157 deg), 50 deg high: mid-May late morning;
+  u.turbidity.value = 3.2;
+  u.rayleigh.value = 1.9;       // deeper blue zenith
+  u.mieCoefficient.value = 0.0035;
+  u.mieDirectionalG.value = 0.82;
+  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 47), THREE.MathUtils.degToRad(67)); // sun from ESE: azimuth 113 deg, elevation 47 deg (fitted from the ortho's cast shadows, ~9:30 solar time)
   u.sunPosition.value.copy(sunDir);
+  u.time = wind;                 // the r187 Sky has procedural clouds; animate them with the shared clock
+  u.cloudCoverage.value = 0.38;
+  u.cloudDensity.value = 0.35;
+  // cap the sky's HDR range so the bright horizon / sun disc don't flood the bloom pass
+  sky.material.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( min( texColor, vec3( 2.4 ) ), 1.0 );'); };
   scene.add(sky);
 
-  scene.add(new THREE.HemisphereLight(0xe6edf2, 0x8a8268, 1.9));
+  // sky light matches the sky (cool blue), ground bounce is warm grass/soil
+  scene.add(new THREE.HemisphereLight(0xcadcf0, 0x80804f, 1.9));
 
-  const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const sun = new THREE.DirectionalLight(0xffeed6, 3.2);
+  sun.castShadow = q.shadows;
+  const R = q.shadowRange, SZ = q.shadowMapSize;
+  sun.shadow.mapSize.set(SZ, SZ);
   const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -75; sc.right = sc.top = 75; sc.near = 1; sc.far = 400;
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.06;
+  sc.left = sc.bottom = -R; sc.right = sc.top = R; sc.near = 1; sc.far = 450;
+  const texel = (2 * R) / SZ;                 // metres per shadow texel
+  sun.shadow.bias = -0.0002;
+  sun.shadow.normalBias = Math.max(0.03, texel * 1.1); // scales with the texel: no acne, little peter-panning
   sun.shadow.radius = 2;
   sun.shadow.blurSamples = 8;
   scene.add(sun, sun.target);
@@ -41,7 +50,9 @@ export function buildEnv(scene: THREE.Scene, minY: number, _q?: Quality): Env {
   sky.renderOrder = -2;
   scene.add(far);
 
-  const step = 2 * 75 / 2048;
+  sky.userData.noAO = true; far.userData.noAO = true;
+
+  const step = texel;
   return {
     sun,
     update(c) {
