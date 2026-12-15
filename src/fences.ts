@@ -170,6 +170,7 @@ export function buildFences(lines: FenceLine[], hm: Height, q: Quality): THREE.G
   };
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3();
   const UP = new THREE.Vector3(0, 1, 0);
+  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   const meshes: { mesh: THREE.InstancedMesh; cx: number; cz: number; r: number }[] = [];
   for (const segs of chunks.values()) {
     const byType = new Map<string, Seg[]>();
@@ -180,11 +181,13 @@ export function buildFences(lines: FenceLine[], hm: Height, q: Quality): THREE.G
     for (const [type, list] of byType) {
       const sp = SPECS[type];
       const panels = new THREE.InstancedMesh(unitQuad, matFor(type, 'panel'), list.length);
-      const posts = new THREE.InstancedMesh(unitBox, matFor(type, 'post'), list.length + 1 + list.length);
+      const posts = new THREE.InstancedMesh(unitBox, matFor(type, 'post'), list.length * 3 + 2);
+      const PL = list.length * 2 + 1;   // plinth boxes live after the worst case of 2 posts per segment
       let pi = 0, pn = 0;
       const lastEnd = new Set<string>();
       list.forEach((s, k) => {
         const dx = s.x1 - s.x0, dz = s.z1 - s.z0, len = Math.hypot(dx, dz);
+        if (!(len > 1e-3) || !Number.isFinite(len) || len > 30) { panels.setMatrixAt(k, ZERO); return; }   // guard: degenerate / absurd segment
         const g0 = hm.at(s.x0, s.z0), g1 = hm.at(s.x1, s.z1);
         const yaw = Math.atan2(-dz, dx);                     // local +x -> (dx, dz)
         const pitch = Math.atan2(g1 - g0, len);
@@ -226,14 +229,14 @@ export function buildFences(lines: FenceLine[], hm: Height, q: Quality): THREE.G
           Q.setFromAxisAngle(UP, yaw);
           S.set(len, plinth + 0.15, 0.28);
           M.compose(P, Q, S);
-          posts.setMatrixAt(list.length + 1 + pi, M); _c.setHex(0xb8aea0); posts.setColorAt(list.length + 1 + pi, _c); pi++;
+          posts.setMatrixAt(PL + pi, M); _c.setHex(0xb8aea0); posts.setColorAt(PL + pi, _c); pi++;
         }
       });
-      // posts[0..pn) then plinth boxes were written at offset list.length + 1 + k: compact them
+      // posts[0..pn) then plinth boxes were written at offset PL + k: compact them
       if (pi > 0) {
         for (let k = 0; k < pi; k++) {
-          posts.getMatrixAt(list.length + 1 + k, M); posts.setMatrixAt(pn + k, M);
-          posts.getColorAt(list.length + 1 + k, _c); posts.setColorAt(pn + k, _c);
+          posts.getMatrixAt(PL + k, M); posts.setMatrixAt(pn + k, M);
+          posts.getColorAt(PL + k, _c); posts.setColorAt(pn + k, _c);
         }
       }
       posts.count = pn + pi;

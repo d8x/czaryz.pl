@@ -11,7 +11,7 @@ const ARM_Y = 8.55;               // conductor height above the pole base
 const OFFS = [-0.72, -0.24, 0.24, 0.72];
 
 function mat(q: Quality, opts: THREE.MeshStandardMaterialParameters): THREE.Material {
-  return q.level === 'low' ? new THREE.MeshLambertMaterial({ color: opts.color, emissive: opts.emissive, map: opts.map, vertexColors: opts.vertexColors, side: opts.side }) : new THREE.MeshStandardMaterial(opts);
+  return q.level === 'low' ? new THREE.MeshLambertMaterial(Object.fromEntries(Object.entries({ color: opts.color, emissive: opts.emissive, map: opts.map, vertexColors: opts.vertexColors, side: opts.side }).filter(([, v]) => v !== undefined))) : new THREE.MeshStandardMaterial(opts);
 }
 
 function canvasTex(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
