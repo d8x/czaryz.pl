@@ -2,24 +2,27 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Quality } from './quality';
 import { wind, mulberry32, noise3, makeLeafTexture } from './gfx';
+import { getMaterials, type Materials } from './materials';
 
 // ---------------------------------------------------------------------------------------------
 // Geometry helpers. All trees are built in a unit space: x,z in units of crownRadius, y in units of height.
 // ---------------------------------------------------------------------------------------------
-interface Part { pos: number[]; nor: number[]; col: number[]; idx: number[] }
-const newPart = (): Part => ({ pos: [], nor: [], col: [], idx: [] });
+interface Part { pos: number[]; nor: number[]; col: number[]; idx: number[]; bk?: number[] }   // bk: 1 on trunk / branch vertices (bark texture)
+const newPart = (): Part => ({ pos: [], nor: [], col: [], idx: [], bk: [] });
 
 function mergeParts(parts: Part[]): THREE.BufferGeometry {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [], bk: number[] = [];
   for (const p of parts) {
     const o = pos.length / 3;
     for (let i = 0; i < p.pos.length; i++) { pos.push(p.pos[i]); nor.push(p.nor[i]); col.push(p.col[i]); }
+    for (let i = 0; i < p.pos.length / 3; i++) bk.push(p.bk?.[i] ?? 0);
     for (const i of p.idx) idx.push(i + o);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aBark', new THREE.Float32BufferAttribute(bk, 1));
   g.setIndex(idx);
   return g;
 }
@@ -129,7 +132,7 @@ function tube(a: THREE.Vector3, b: THREE.Vector3, ra: number, rb: number, col: [
       const ang = (s / sides) * Math.PI * 2;
       const n = t1.clone().multiplyScalar(Math.cos(ang)).addScaledVector(t2, Math.sin(ang));
       out.pos.push(c.x + n.x * rr, c.y + n.y * rr, c.z + n.z * rr);
-      out.nor.push(n.x, n.y, n.z);
+      out.nor.push(n.x, n.y, n.z); out.bk!.push(1);
       const k = ring === 0 ? darkBase : 1;
       out.col.push(col[0] * k, col[1] * k, col[2] * k);
     }
@@ -249,15 +252,18 @@ function highPine(seed: number): THREE.BufferGeometry {
 // ---------------------------------------------------------------------------------------------
 // Materials
 // ---------------------------------------------------------------------------------------------
-function makeMaterial(tex: THREE.Texture | null, sway: boolean, needle: boolean, doubleSide: boolean): THREE.MeshLambertMaterial {
+function makeMaterial(tex: THREE.Texture | null, sway: boolean, needle: boolean, doubleSide: boolean, mats: Materials | null = null): THREE.MeshLambertMaterial {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: doubleSide ? THREE.DoubleSide : THREE.FrontSide });
   if (!tex) return mat;
+  const photo = !!mats?.leaves;   // real leaf / needle clump textures + bark photo
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.tLeaf = { value: tex };
     sh.uniforms.uWind = wind;
+    if (photo) sh.uniforms.tBark = { value: mats!.bark.a };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uWind; varying vec3 vLP; varying vec3 vON;')
+      .replace('#include <common>', '#include <common>\nuniform float uWind; varying vec3 vLP; varying vec3 vON; attribute float aBark; varying float vBark;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vBark = aBark;
         vLP = (instanceMatrix * vec4(transformed, 1.0)).xyz - instanceMatrix[3].xyz;
         vON = normal;
         ${sway ? `
@@ -270,17 +276,27 @@ function makeMaterial(tex: THREE.Texture | null, sway: boolean, needle: boolean,
         transformed.xz += (${needle ? '0.0' : '0.014'}) * sin(uWind * 4.0 + position.yzx * 9.0 + ph).xy * wy;
         ` : ''}`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D tLeaf; varying vec3 vLP; varying vec3 vON;')
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D tLeaf; varying vec3 vLP; varying vec3 vON; varying float vBark;
+        ${photo ? 'uniform highp sampler2DArray tBark;' : ''}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           vec3 wn = pow(abs(vON), vec3(4.0)); wn /= (wn.x + wn.y + wn.z);
-          float sc = ${needle ? '0.9' : '0.55'};
+          float sc = ${needle ? '0.7' : '0.4'};
           vec4 lt = texture2D(tLeaf, vLP.zy * sc) * wn.x + texture2D(tLeaf, vLP.xz * sc) * wn.y + texture2D(tLeaf, vLP.xy * sc) * wn.z;
-          ${needle ? '' : 'if (lt.a < 0.28) discard;'}
-          diffuseColor.rgb *= ${needle ? '0.55 + lt.r * 0.9' : 'lt.rgb * 1.35'};
-        }`);
+          ${photo ? `if (vBark < 0.5 && lt.a < ${needle ? '0.4' : '0.45'}) discard;
+          diffuseColor.rgb *= vBark > 0.5 ? vec3(1.0) : lt.rgb * ${needle ? '2.6' : '2.8'};`
+            : `${needle ? '' : 'if (lt.a < 0.28) discard;'}
+          diffuseColor.rgb *= ${needle ? '0.55 + lt.r * 0.9' : 'lt.rgb * 1.35'};`}
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        ${photo ? `if (vBark > 0.5) {
+          vec3 bw = pow(abs(vON), vec3(4.0)); bw /= (bw.x + bw.z + 1e-3);
+          vec3 bk = texture(tBark, vec3(vLP.zy / 1.2, ${needle ? '1.0' : '0.0'})).rgb * bw.x + texture(tBark, vec3(vLP.xy / 1.2, ${needle ? '1.0' : '0.0'})).rgb * bw.z;
+          diffuseColor.rgb = bk * 0.7;
+        }` : ''}`);
   };
-  mat.customProgramCacheKey = () => `tree-${sway ? 's' : 'n'}-${needle ? 'n' : 'l'}`;
+  mat.customProgramCacheKey = () => `tree-${sway ? 's' : 'n'}-${needle ? 'n' : 'l'}${photo ? '-p' : ''}`;
   return mat;
 }
 
@@ -309,6 +325,7 @@ export function buildTrees(data: Float32Array, meta: unknown, q: Quality): THREE
     l.push(i);
   }
   const hiQ = q.treeDetail === 'high';
+  const mats = hiQ ? getMaterials() : null;
   const sway = hiQ && q.level !== 'low';
   const gLowDec = lowDeciduous(), gLowCon = lowConifer();
   const matLow = makeMaterial(null, false, false, false);
@@ -319,8 +336,8 @@ export function buildTrees(data: Float32Array, meta: unknown, q: Quality): THREE
       dec: [0, 1, 2].map((s) => highDeciduous(nb, s + 1)),
       spruce: [0, 1].map((s) => highSpruce(s + 1)),
       pine: [0, 1].map((s) => highPine(s + 1)),
-      mLeaf: makeMaterial(makeLeafTexture(false), sway, false, true),
-      mNeedle: makeMaterial(makeLeafTexture(true), sway, true, true),
+      mLeaf: makeMaterial(mats?.leaves ?? makeLeafTexture(false), sway, false, true, mats),
+      mNeedle: makeMaterial(mats?.needles ?? makeLeafTexture(true), sway, true, true, mats),
     };
   }
   const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);

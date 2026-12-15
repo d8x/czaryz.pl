@@ -1,0 +1,206 @@
+{
+ "groups": {
+  "walls": [
+   {
+    "name": "plaster",
+    "id": "Concrete034",
+    "tile": 1.6,
+    "mean": [
+     0.4812,
+     0.4812,
+     0.4812
+    ]
+   },
+   {
+    "name": "baranek",
+    "id": "Plaster003",
+    "tile": 1.6,
+    "mean": [
+     0.6799,
+     0.6557,
+     0.6335
+    ]
+   },
+   {
+    "name": "brick",
+    "id": "Bricks059",
+    "tile": 1.8,
+    "mean": [
+     0.3453,
+     0.1721,
+     0.1051
+    ]
+   },
+   {
+    "name": "silicate",
+    "id": "Bricks060",
+    "tile": 2.0,
+    "mean": [
+     0.7196,
+     0.678,
+     0.6506
+    ]
+   },
+   {
+    "name": "blocks",
+    "id": "Bricks066",
+    "tile": 1.9,
+    "mean": [
+     0.2367,
+     0.2366,
+     0.2338
+    ]
+   },
+   {
+    "name": "woodv",
+    "id": "Planks001",
+    "tile": 1.8,
+    "mean": [
+     0.3145,
+     0.2691,
+     0.2439
+    ]
+   },
+   {
+    "name": "woodh",
+    "id": "Planks012",
+    "tile": 2.4,
+    "mean": [
+     0.0927,
+     0.0599,
+     0.0361
+    ]
+   },
+   {
+    "name": "concrete",
+    "id": "Concrete042A",
+    "tile": 1.6,
+    "mean": [
+     0.1193,
+     0.1092,
+     0.1001
+    ]
+   }
+  ],
+  "roofs": [
+   {
+    "name": "blacha",
+    "id": "RoofingTiles013A",
+    "tile": 2.9,
+    "mean": [
+     0.0312,
+     0.0301,
+     0.0362
+    ]
+   },
+   {
+    "name": "trapez",
+    "id": "box_profile_metal_sheet",
+    "tile": 1.6,
+    "mean": [
+     0.1443,
+     0.0191,
+     0.0086
+    ]
+   },
+   {
+    "name": "ceramic",
+    "id": "RoofingTiles014A",
+    "tile": 2.9,
+    "mean": [
+     0.2751,
+     0.1054,
+     0.0567
+    ]
+   },
+   {
+    "name": "eternit",
+    "id": "corrugated_iron",
+    "tile": 1.12,
+    "mean": [
+     0.4013,
+     0.4488,
+     0.4257
+    ]
+   },
+   {
+    "name": "shingle",
+    "id": "RoofingTiles003",
+    "tile": 1.6,
+    "mean": [
+     0.0344,
+     0.0369,
+     0.0343
+    ]
+   }
+  ],
+  "ground": [
+   {
+    "name": "grass",
+    "id": "Grass004",
+    "tile": 2.0,
+    "mean": [
+     0.118,
+     0.1517,
+     0.03
+    ]
+   },
+   {
+    "name": "dirt",
+    "id": "Gravel032",
+    "tile": 2.0,
+    "mean": [
+     0.3201,
+     0.2477,
+     0.1756
+    ]
+   },
+   {
+    "name": "gravel",
+    "id": "Gravel035",
+    "tile": 1.9,
+    "mean": [
+     0.2118,
+     0.215,
+     0.1901
+    ]
+   },
+   {
+    "name": "asphalt",
+    "id": "Asphalt031",
+    "tile": 2.0,
+    "mean": [
+     0.1884,
+     0.1884,
+     0.1883
+    ]
+   }
+  ],
+  "bark": [
+   {
+    "name": "deciduous",
+    "id": "Bark001",
+    "tile": 1.2,
+    "mean": [
+     0.1994,
+     0.1926,
+     0.1701
+    ]
+   },
+   {
+    "name": "conifer",
+    "id": "Bark014",
+    "tile": 1.2,
+    "mean": [
+     0.1915,
+     0.1336,
+     0.081
+    ]
+   }
+  ]
+ },
+ "leaves": [
+  "leaves",
+  "needles"
+ ]
+}

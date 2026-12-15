@@ -10,8 +10,9 @@ export interface Meta {
 export interface BuildingInfo {
   i: number; id: string; source: string; footprint: [number, number][];
   ground: number; eave: number; ridge: number; area: number; roofRGB: [number, number, number]; label: string | null;
+  func?: string; funcPl?: string; floors?: number | null; name?: string | null; // optional BDOT enrichment
 }
-export interface Road { type: string; width: number; name: string | null; pts: [number, number, number][] }
+export interface Road { type: string; width: number; name: string | null; surface?: 'asphalt' | 'gravel' | 'dirt' | string; pts: [number, number, number][] }
 export interface Places { addresses: { label: string; x: number; z: number }[]; places: { name: string; x: number; z: number }[] }
 
 export interface Assets {

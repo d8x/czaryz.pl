@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BuildingInfo } from './assets';
 import type { Quality } from './quality';
+import { getMaterials, layerMeans, layerTiles, type Materials } from './materials';
 
 // Rural Polish plaster palette (sRGB), with repeats as weights: whites/creams dominate, pastel yellow/green/blue, grey cement render.
 const PLASTER = [
@@ -29,22 +30,41 @@ function hashStr(s: string): number {
   return h >>> 0;
 }
 
-/** wall material ids: 0 plaster, 1 red brick, 2 silicate brick, 3 wood planks, 4 grey cement render */
-function pickWall(b: BuildingInfo, h: number, facFrac: number): { type: number; hex: number } {
-  const r1 = ((h >>> 3) % 1000) / 1000, r2 = ((h >>> 13) % 1000) / 1000;
-  // outbuildings (barns, sheds): large and low, or no wall facing a road
-  const outb = b.source !== 'construction' && (facFrac < 0.12 || (b.area > 140 && b.eave < 4.4));
-  if (outb) {
-    if (r1 < 0.34) return { type: 1, hex: BRICK_RED[Math.floor(r2 * BRICK_RED.length)] };
-    if (r1 < 0.5) return { type: 2, hex: BRICK_SIL[Math.floor(r2 * BRICK_SIL.length)] };
-    if (r1 < 0.8) return { type: 3, hex: WOOD[Math.floor(r2 * WOOD.length)] };
-    return { type: 4, hex: GREY_RENDER[Math.floor(r2 * GREY_RENDER.length)] };
-  }
-  if (r1 < 0.05) return { type: 1, hex: BRICK_RED[Math.floor(r2 * BRICK_RED.length)] };
-  if (r1 < 0.12) return { type: 2, hex: BRICK_SIL[Math.floor(r2 * BRICK_SIL.length)] };
-  if (r1 < 0.22) return { type: 4, hex: GREY_RENDER[Math.floor(r2 * GREY_RENDER.length)] };
-  return { type: 0, hex: PLASTER[Math.floor(r2 * PLASTER.length)] };
+/** wall material ids: 0 plaster, 1 red brick, 2 silicate brick / blocks, 3 wood planks, 4 grey cement render */
+function isOutbuilding(b: BuildingInfo, facFrac: number): boolean {
+  if (b.func === 'farm') return true;
+  if (b.func === 'house' || b.func === 'holiday_house' || b.func === 'shop' || b.func === 'fire_station') return false;
+  return b.source !== 'construction' && (facFrac < 0.12 || (b.area > 140 && b.eave < 4.4));
 }
+// wall texture layers (walls group): 0 plaster, 1 baranek, 2 brick, 3 silicate brick, 4 blocks, 5 wood vertical, 6 wood horizontal, 7 concrete
+function pickWall(b: BuildingInfo, h: number, facFrac: number): { type: number; hex: number; layer: number } {
+  const r1 = ((h >>> 3) % 1000) / 1000, r2 = ((h >>> 13) % 1000) / 1000, r3 = ((h >>> 21) % 1000) / 1000;
+  if (b.source === 'construction') return { type: 2, hex: 0xcfccc0, layer: 4 };
+  if (b.func === 'fire_station') return { type: 0, hex: 0xe9e9e3, layer: 0 };
+  if (isOutbuilding(b, facFrac)) {
+    if (r1 < 0.34) return { type: 1, hex: BRICK_RED[Math.floor(r2 * BRICK_RED.length)], layer: 2 };
+    if (r1 < 0.5) return { type: 2, hex: BRICK_SIL[Math.floor(r2 * BRICK_SIL.length)], layer: r3 < 0.5 ? 3 : 4 };
+    if (r1 < 0.8) return { type: 3, hex: WOOD[Math.floor(r2 * WOOD.length)], layer: r3 < 0.6 ? 5 : 6 };
+    return { type: 4, hex: GREY_RENDER[Math.floor(r2 * GREY_RENDER.length)], layer: 1 };
+  }
+  if (r1 < 0.04) return { type: 1, hex: BRICK_RED[Math.floor(r2 * BRICK_RED.length)], layer: 2 };
+  if (r1 < 0.09) return { type: 2, hex: BRICK_SIL[Math.floor(r2 * BRICK_SIL.length)], layer: 3 };
+  if (r1 < 0.17) return { type: 4, hex: GREY_RENDER[Math.floor(r2 * GREY_RENDER.length)], layer: 1 };
+  return { type: 0, hex: PLASTER[Math.floor(r2 * PLASTER.length)], layer: r3 < 0.38 ? 1 : 0 };
+}
+// roof texture layers (roofs group): 0 blachodachowka, 1 trapez, 2 ceramic tiles, 3 eternit (asbestos-cement corrugated), 4 bitumen shingles
+function pickRoof(b: BuildingInfo, h: number, special: boolean): number {
+  if (special) return 1;
+  const [r, g, bl] = b.roofRGB;
+  const t = ((h >>> 9) % 1000) / 1000;
+  const warm = r > bl + 16 && r >= g;
+  const farm = isOutbuilding(b, 1) && b.func === 'farm';
+  if (warm) return t < 0.72 ? 2 : t < 0.92 ? 0 : 1;
+  if (farm || (b.area > 110 && b.eave < 4.4)) return t < 0.4 ? 3 : t < 0.8 ? 1 : 4;
+  return t < 0.35 ? 0 : t < 0.6 ? 1 : t < 0.8 ? 4 : t < 0.9 ? 3 : 2;
+}
+/** per-building overrides keyed on the building's name / function (e.g. the village fire station + community hall, Czaryz 37) */
+function isRemiza(b: BuildingInfo): boolean { return b.func === 'fire_station' || /remiza|świetlica/i.test(b.name ?? ''); }
 
 function makeLookup(infos: BuildingInfo[], facFrac: Float32Array): THREE.DataTexture {
   const rows = Math.max(1, Math.ceil((infos.length * 4) / LW));
@@ -54,23 +74,25 @@ function makeLookup(infos: BuildingInfo[], facFrac: Float32Array): THREE.DataTex
     const h = hashStr(b.id || String(i));
     const o = i * 16;
     const wall = pickWall(b, h, facFrac[i] ?? 1);
+    const remiza = isRemiza(b);
+    const roofLayer = pickRoof(b, h, remiza);
     c.setHex(wall.hex); // sRGB hex -> linear
     // texel 0: wall colour, roof pattern (0 metal sheet, 1 tiles)
-    data[o] = c.r; data[o + 1] = c.g; data[o + 2] = c.b; data[o + 3] = (h >>> 8) % 100 < 45 ? 0 : 1;
+    data[o] = c.r; data[o + 1] = c.g; data[o + 2] = c.b; data[o + 3] = roofLayer;
     // texel 1: eave height, window seed, construction flag, wall material id
     data[o + 4] = b.eave > 0 ? b.eave : 3; // eave is height above ground
     data[o + 5] = ((h >>> 12) % 1000) / 1000;
     data[o + 6] = b.source === 'construction' ? 1 : 0;
-    data[o + 7] = wall.type;
+    data[o + 7] = wall.type + 16 * wall.layer;
     // texel 2: roofRGB fallback (accepts 0..1 or 0..255, sRGB)
     const m = Math.max(...b.roofRGB) > 1 ? 255 : 1;
     c.setRGB(b.roofRGB[0] / m, b.roofRGB[1] / m, b.roofRGB[2] / m, THREE.SRGBColorSpace);
     data[o + 8] = c.r; data[o + 9] = c.g; data[o + 10] = c.b; data[o + 11] = 1;
     // texel 3: window frame (0 white, 1 brown), trim variation, curtain density, door colour id
-    data[o + 12] = ((h >>> 5) % 100) < 40 ? 1 : 0;
-    data[o + 13] = ((h >>> 17) % 1000) / 1000;
+    data[o + 12] = remiza ? 0 : ((h >>> 5) % 100) < 40 ? 1 : 0;
+    data[o + 13] = remiza ? 1 : 0;   // special building id (1 = remiza)
     data[o + 14] = 0.3 + (((h >>> 22) % 100) / 100) * 0.6;
-    data[o + 15] = (h >>> 27) % 4;
+    data[o + 15] = (remiza ? 0 : (h >>> 27) % 4) + 4 * Math.min(Math.max(b.floors ?? 0, 0), 3);   // door colour id + 4 * floors (0 = unknown)
   });
   const t = new THREE.DataTexture(data, LW, rows, THREE.RGBAFormat, THREE.FloatType);
   t.minFilter = t.magFilter = THREE.NearestFilter;
@@ -85,6 +107,18 @@ flat varying vec3 vWall;
 varying vec2 vWUv;
 varying float vFacade;
 vec2 gGrad = vec2(0.0);       // height-field gradient (per metre of uv), applied to the normal later
+vec2 gNUV = vec2(0.0);        // uv the gradient is expressed in (texture uv when a photo normal map is used)
+bool gHasNUV = false;
+float gRough = -1.0;          // roughness from the photo texture (<0: not set)
+#ifdef USE_TEX
+uniform highp sampler2DArray tTexA;
+#ifdef TEX_N
+uniform highp sampler2DArray tTexN;
+#endif
+uniform float uTile[8];
+uniform vec3 uMean[8];
+float lumaOf(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+#endif
 float gGlassOut = 0.0;
 float gMetalOut = 0.0;
 float h11(float n){ return fract(sin(n*127.1)*43758.5453); }
@@ -157,8 +191,18 @@ float gGlass = 0.0;
   float grainFade = 1.0 - smoothstep(0.012, 0.05, fwm);  // fine detail only close up
   float eave = L1.x, seed = L1.y;
   int wt = int(L1.w + 0.5);
+  int wl = wt / 16; wt -= wl * 16;
   float n = vnoise(w*1.7)*0.5 + vnoise(w*7.0)*0.3 + vnoise(w*37.0)*0.2;
   vec3 col = L0.rgb;
+  #ifdef USE_TEX
+  vec2 tuv = w / uTile[wl] + vec2(seed*7.31, seed*3.77);
+  vec4 tA = texture(tTexA, vec3(tuv, float(wl)));
+  vec2 tuvP = w / uTile[7] + vec2(seed*2.3, 0.37);
+  vec4 tP = texture(tTexA, vec3(tuvP, 7.0));
+  #ifdef TEX_N
+  vec4 tN = texture(tTexN, vec3(tuv, float(wl)));
+  #endif
+  #endif
   if (L1.z > 0.5) {
     // construction site: grey concrete blocks
     vec2 b = vec2(w.x/0.40, w.y/0.20);
@@ -172,6 +216,29 @@ float gGlass = 0.0;
     float wallTop = vWall.z;
     bool isEaveSide = abs(wallTop - eave) < 0.35;
     // ---------- base surface ----------
+    #ifdef USE_TEX
+    {
+      float lm = clamp(lumaOf(tA.rgb) / lumaOf(uMean[wl]), 0.4, 1.9);
+      if (wt == 0 || wt == 4) {
+        // plaster: palette colour from the building, luminance detail from the photo
+        float rough = wt == 4 ? 1.25 : 1.0;
+        col = L0.rgb * clamp(pow(lm, rough), 0.5, 1.7) * (0.94 + 0.12*n);
+      } else if (wt == 1) {
+        col = tA.rgb * (0.9 + 0.35*vnoise(w*0.35 + seed*20.0)) * mix(vec3(1.0), L0.rgb / vec3(0.30, 0.1, 0.05), 0.0);
+      } else if (wt == 2) {
+        col = tA.rgb * (wl == 3 ? 0.78 : 1.0) * (0.92 + 0.16*vnoise(w*0.4 + seed*20.0));
+      } else {
+        col = tA.rgb * (0.9 + 0.2*vnoise(w*0.5 + seed*20.0));
+      }
+      #ifdef TEX_N
+      vec2 nxy = tN.rg*2.0 - 1.0;
+      float nzz = sqrt(max(1.0 - dot(nxy, nxy), 0.1));
+      gGrad = -nxy / nzz * 0.9;
+      gNUV = tuv; gHasNUV = true;
+      gRough = tN.b;
+      #endif
+    }
+    #else
     if (wt == 1 || wt == 2) {
       float bv; float j = brickJoint(w, bv);
       #ifdef BLD_HI
@@ -206,15 +273,28 @@ float gGlass = 0.0;
       gGrad = vec2(gx - g0, gy - g0) / e * 0.0007 * rough * grainFade;
       #endif
     }
+    #endif
     // ---------- dirt, damp, plinth ----------
     float streakN = vnoise(vec2(w.x*2.6 + seed*50.0, w.y*0.12));
     float streak = smoothstep(0.55, 0.85, streakN) * smoothstep(0.0, 1.2, eave - w.y + 0.6);
+    #ifdef USE_TEX
+    col *= 1.0 - 0.07*streak;
+    #else
     col *= 1.0 - 0.13*streak;
+    #endif
     float splash = (1.0 - smoothstep(0.0, 1.3, w.y)) * (0.45 + 0.55*vnoise(vec2(w.x*3.1, w.y*1.1 + seed*20.0)));
+    #ifdef USE_TEX
+    col *= 1.0 - 0.2*splash;
+    #else
     col *= 1.0 - 0.3*splash;
-    float plinth = 1.0 - smoothstep(0.40, 0.46, w.y);
+    #endif
+    float plinth = 1.0 - smoothstep(0.40, 0.46, w.y);   // (the remiza band starts at 0.62 m, above it)
     float spk = vnoise(w*25.0)*0.6 + vnoise(w*70.0)*0.4;
+    #ifdef USE_TEX
+    vec3 plC = tP.rgb * mix(0.85, 0.6, seed);
+    #else
     vec3 plC = mix(vec3(0.26, 0.255, 0.25), vec3(0.18, 0.17, 0.16), seed) * (0.7 + 0.6*spk);
+    #endif
     col = mix(col, plC, plinth * 0.92);
     col *= 1.0 - 0.45*smoothstep(0.46, 0.52, w.y) * (1.0 - smoothstep(0.52, 0.62, w.y));
     // ---------- eaves: gutter / overhang shadow ----------
@@ -233,11 +313,30 @@ float gGlass = 0.0;
     bool door = inWall && fac > 0.5 && cu == floor(nc*0.5);
     float prob = fac > 0.5 ? 0.92 : 0.30;
     vec3 frameC = mix(vec3(0.88, 0.87, 0.83), vec3(0.20, 0.105, 0.055), L3.x);
+    float nFloors = floor(L3.w / 4.0);          // 0 = unknown
+    float doorId = L3.w - nFloors * 4.0;
+    bool remiza = L3.y > 0.5;
+    const vec3 REDC = vec3(0.85, 0.05, 0.04);
+    if (remiza && fac > 0.5) {
+      // wide red band at window height + red lettering above it (Czaryz 37, the fire station / community hall)
+      float band = smoothstep(0.62, 0.68, w.y) * (1.0 - smoothstep(2.42, 2.48, w.y));   // starts above the grey plinth
+      col = mix(col, REDC * (0.85 + 0.3*n), band);
+      float wlen = vWall.y;
+      float xl = w.x - vWall.x - (wlen - 4.5) * 0.5;
+      if (wlen > 8.0 && xl > 0.0 && xl < 4.5 && w.y > 2.62 && w.y < 3.12) {
+        float cid = floor(xl / 0.5), fx = fract(xl / 0.5), fy = (w.y - 2.62) / 0.5;
+        float hh = h11(cid * 3.7 + 1.1);
+        float stem = step(fx, 0.2) + step(0.72, fx) * step(0.35, hh);
+        float bar = step(0.84, fy) * step(0.3, hh) + step(abs(fy - 0.5), 0.07) * step(0.5, hh) + step(fy, 0.16) * step(0.2, hh);
+        float glyph = step(0.08, fx) * step(fx, 0.92) * clamp(stem + bar, 0.0, 1.0);
+        col = mix(col, REDC, glyph);
+      }
+    }
     for (int fl = 0; fl < 2; fl++) {
       float sill = fl == 0 ? 0.9 : 3.65;
       if (!inWall || sill + 1.4 > eave - 0.25) continue;
       if (fl == 0 && door) continue;
-      if (fl == 1 && eave < 5.4) continue;
+      if (fl == 1 && (nFloors > 0.5 ? nFloors < 1.5 : eave < 5.4)) continue;
       if (h11(cu*3.1 + seed*91.7 + float(fl)*5.3 + fac*17.0) > prob) continue;
       vec2 p = vec2(lu, w.y);
       const float ft = 0.065;
@@ -261,7 +360,7 @@ float gGlass = 0.0;
     }
     if (door) {
       vec2 p = vec2(lu, w.y);
-      float doorColId = L3.w;
+      float doorColId = doorId;
       vec3 dc = doorColId < 0.5 ? vec3(0.13, 0.058, 0.026) : doorColId < 1.5 ? vec3(0.028, 0.085, 0.045) : doorColId < 2.5 ? vec3(0.62, 0.61, 0.58) : vec3(0.03, 0.055, 0.115);
       float frame = rect(p, vec2(1.08, 0.0), vec2(2.42, 2.22));
       float leaf = rect(p, vec2(1.16, 0.03), vec2(2.34, 2.14));
@@ -269,7 +368,7 @@ float gGlass = 0.0;
       float handle = rect(p, vec2(2.15, 0.95), vec2(2.22, 1.1));
       float stp = rect(p, vec2(0.95, 0.0), vec2(2.55, 0.14));
       col = mix(col, vec3(0.42, 0.41, 0.4), stp);
-      col = mix(col, frameC, frame);
+      col = mix(col, remiza ? REDC : frameC, frame);
       col = mix(col, dc * (0.9 + 0.2*grainFade*vnoise(vec2(w.x*50.0, w.y*3.0))), leaf);
       col = mix(col, dc * 0.62, min(panel, 1.0) * leaf);
       col = mix(col, vec3(0.7, 0.62, 0.35), handle * leaf);
@@ -291,7 +390,27 @@ const ROOF_FRAG = /* glsl */`
   float pat = 1.0;
   float n = vnoise(q*3.0)*0.6 + vnoise(q*17.0)*0.4;
   float e = 0.012;
-  if (L0.a < 0.5) {
+  int rl = int(L0.a + 0.5);
+  #ifdef USE_TEX
+  vec2 tuv = vec2(q.y, q.x) / uTile[rl] + vec2(seed*5.3, seed*7.7);   // u = along the slope: ribs / tile columns run down the slope
+  vec4 tA = texture(tTexA, vec3(tuv, float(rl)));
+  #ifdef TEX_N
+  vec4 tN = texture(tTexN, vec3(tuv, float(rl)));
+  #endif
+  {
+    float lm = clamp(lumaOf(tA.rgb) / lumaOf(uMean[rl]), 0.35, 2.0);
+    pat = pow(lm, 0.9) * (0.93 + 0.14*vnoise(q*vec2(0.5, 0.3) + seed*10.0));
+    gMetalOut = (rl <= 1) ? 1.0 : 0.0;
+    #ifdef TEX_N
+    vec2 nxy = tN.rg*2.0 - 1.0;
+    float nzz = sqrt(max(1.0 - dot(nxy, nxy), 0.1));
+    gGrad = -nxy / nzz * 0.9;
+    gNUV = tuv; gHasNUV = true;
+    gRough = tN.b;
+    #endif
+  }
+  #else
+  if (rl == 0 || rl == 1 || rl == 3) {
     // blachodachowka: pressed tile profile. rows of 0.35 m along the slope, wave across every 0.37 m
     gMetalOut = 1.0;
     #ifdef BLD_HI
@@ -320,6 +439,7 @@ const ROOF_FRAG = /* glsl */`
     pat *= 1.0 - 0.28*moss;
     diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.98, 0.7), moss);
   }
+  #endif
   #ifdef USE_COLOR
     diffuseColor.rgb *= pat;
   #else
@@ -341,14 +461,26 @@ float tprofile(vec2 P){
 }
 `;
 
-function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasColor: boolean, hi: boolean): THREE.MeshStandardMaterial {
+function pad8(v: number[], fill: number): number[] { const o = v.slice(0, 8); while (o.length < 8) o.push(fill); return o; }
+function pad8v(v: THREE.Vector3[]): THREE.Vector3[] { const o = v.slice(0, 8); while (o.length < 8) o.push(new THREE.Vector3(1, 1, 1)); return o; }
+
+function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasColor: boolean, hi: boolean, tex: Materials | null): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     roughness: kind === 'walls' ? 0.95 : 0.7, metalness: 0, side: THREE.DoubleSide, vertexColors: hasColor,
   });
-  if (hi) mat.defines = { BLD_HI: '' };
+  mat.defines = {};
+  if (hi) mat.defines.BLD_HI = '';
+  const grp = tex ? (kind === 'walls' ? tex.walls : tex.roofs) : null;
+  if (grp) { mat.defines.USE_TEX = ''; if (grp.nr) mat.defines.TEX_N = ''; }
   const isRoof = kind === 'roofs';
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.tLookup = { value: lookup };
+    if (grp) {
+      sh.uniforms.tTexA = { value: grp.a };
+      if (grp.nr) sh.uniforms.tTexN = { value: grp.nr };
+      sh.uniforms.uTile = { value: pad8(layerTiles(grp), 1) };
+      sh.uniforms.uMean = { value: pad8v(layerMeans(grp)) };
+    }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\n' + VERT_DECL)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -358,12 +490,13 @@ function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasCol
       .replace('#include <common>', '#include <common>\n' + COMMON_GLSL + (isRoof ? ROOF_PROFILES : ''))
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + frag)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        ${isRoof ? 'roughnessFactor = mix(0.82, 0.4, gMetalOut);' : 'roughnessFactor = mix(roughnessFactor, 0.1, gGlassOut);'}`)
+        ${isRoof ? 'roughnessFactor = mix(0.82, 0.4, gMetalOut);' : 'roughnessFactor = mix(roughnessFactor, 0.1, gGlassOut);'}
+        if (gRough >= 0.0) roughnessFactor = ${isRoof ? 'mix(max(gRough, 0.35), 0.4, 0.0)' : 'mix(gRough, 0.1, gGlassOut)'};`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         ${isRoof ? 'metalnessFactor = 0.45 * gMetalOut;' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         #ifdef BLD_HI
-        normal = uvPerturb(normal, -vViewPosition, vWUv, gGrad);
+        normal = uvPerturb(normal, -vViewPosition, gHasNUV ? gNUV : vWUv, gGrad);
         #endif`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         {
@@ -380,7 +513,7 @@ function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasCol
           }`}
         }`);
   };
-  mat.customProgramCacheKey = () => 'bld2-' + kind + (hasColor ? '-c' : '') + (hi ? '-hi' : '');
+  mat.customProgramCacheKey = () => 'bld3-' + kind + (hasColor ? '-c' : '') + (hi ? '-hi' : '') + (grp ? (grp.nr ? '-tn' : '-t') : '');
   return mat;
 }
 
@@ -420,6 +553,71 @@ function computeWallLengths(g: THREE.BufferGeometry, bAttr: THREE.BufferAttribut
   return new THREE.BufferAttribute(out, 3);
 }
 
+/** Entrance porch (own small gable) + chimney for the fire station / community hall, placed from its footprint. */
+function remizaDetails(b: BuildingInfo): THREE.Group {
+  const grp = new THREE.Group();
+  const fp = b.footprint, n = fp.length;
+  let cx = 0, cz = 0;
+  for (const p of fp) { cx += p[0]; cz += p[1]; }
+  cx /= n; cz /= n;
+  // road-facing facade: of the two longest edges, the one whose outward normal points furthest north (-z, towards the crossroads)
+  const edges = fp.map((p, i) => ({ a: p, b: fp[(i + 1) % n], len: Math.hypot(fp[(i + 1) % n][0] - p[0], fp[(i + 1) % n][1] - p[1]) }));
+  const long = edges.sort((e1, e2) => e2.len - e1.len).slice(0, 2);
+  let best: { x: number; z: number; dx: number; dz: number; nx: number; nz: number; score: number } | null = null;
+  for (const e of long) {
+    const dx = (e.b[0] - e.a[0]) / e.len, dz = (e.b[1] - e.a[1]) / e.len;
+    const mx = (e.a[0] + e.b[0]) / 2, mz = (e.a[1] + e.b[1]) / 2;
+    let nx = dz, nz = -dx;                                  // a normal; flip to point away from the centroid
+    if (nx * (mx - cx) + nz * (mz - cz) < 0) { nx = -nx; nz = -nz; }
+    const score = -nz;
+    if (!best || score > best.score) best = { x: mx, z: mz, dx, dz, nx, nz, score };
+  }
+  if (!best) return grp;
+  const pos: number[] = [], col: number[] = [], idx: number[] = [];
+  const c = new THREE.Color();
+  const quad = (pts: number[][], hex: number) => {
+    const o = pos.length / 3;
+    c.setHex(hex);
+    for (const p of pts) { pos.push(p[0], p[1], p[2]); col.push(c.r, c.g, c.b); }
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    if (pts.length === 3) idx.length -= 3;
+  };
+  const W = 1.6, D = 1.9, H = 2.7, RIDGE = 3.75, WALL = 0xe9e9e3, ROOF = 0x7a8088;
+  // local frame: x along the facade, y up, z out of the facade
+  quad([[-W, 0, D], [W, 0, D], [W, H, D], [-W, H, D]], WALL);
+  quad([[W, 0, D], [W, 0, 0], [W, H, 0], [W, H, D]], WALL);
+  quad([[-W, 0, 0], [-W, 0, D], [-W, H, D], [-W, H, 0]], WALL);
+  quad([[-W, H, D], [W, H, D], [0, RIDGE - 0.15, D]], WALL);                         // front gable triangle
+  quad([[-0.95, 0.0, D + 0.02], [0.95, 0.0, D + 0.02], [0.95, 2.3, D + 0.02], [-0.95, 2.3, D + 0.02]], 0xb01c1c);   // red surround
+  quad([[-0.78, 0.0, D + 0.03], [0.78, 0.0, D + 0.03], [0.78, 2.15, D + 0.03], [-0.78, 2.15, D + 0.03]], 0x4a2a16); // brown door
+  quad([[-W - 0.3, H - 0.1, -0.1], [-W - 0.3, H - 0.1, D + 0.3], [0, RIDGE, D + 0.3], [0, RIDGE, -0.1]], ROOF);
+  quad([[0, RIDGE, -0.1], [0, RIDGE, D + 0.3], [W + 0.3, H - 0.1, D + 0.3], [W + 0.3, H - 0.1, -0.1]], ROOF);
+  const g = new THREE.BufferGeometry();
+  const world: number[] = [];
+  const y0 = b.ground;
+  for (let i = 0; i < pos.length; i += 3) {
+    const lx = pos[i], ly = pos[i + 1], lz = pos[i + 2];
+    world.push(best.x + best.dx * lx + best.nx * lz, y0 + ly, best.z + best.dz * lx + best.nz * lz);
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(world, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+  const porch = new THREE.Mesh(g, mat);
+  porch.castShadow = porch.receiveShadow = true;
+  porch.frustumCulled = false;
+  grp.add(porch);
+  // chimney on the ridge, a few metres along the long axis from the centre
+  const lx = best.dx, lz = best.dz;
+  const chim = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.9, 0.55), new THREE.MeshStandardMaterial({ color: 0x8c8782, roughness: 0.95 }));
+  chim.position.set(cx + lx * 5.5, y0 + b.ridge - 0.5, cz + lz * 5.5);
+  chim.rotation.y = -Math.atan2(lz, lx);
+  chim.castShadow = true;
+  grp.add(chim);
+  return grp;
+}
+
 export interface BuildingsResult { group: THREE.Group; walls?: THREE.Mesh; roofs?: THREE.Mesh }
 
 export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q: Quality): Promise<BuildingsResult> {
@@ -454,7 +652,7 @@ export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q:
       const f = g.getAttribute('_facade') ?? g.getAttribute('_FACADE');
       g.setAttribute('aFacade', f ?? new THREE.BufferAttribute(new Float32Array(bAttr.count), 1));
     }
-    const mesh = new THREE.Mesh(g, makeMaterial(isRoof ? 'roofs' : 'walls', lookup, isRoof && hasColor, hi));
+    const mesh = new THREE.Mesh(g, makeMaterial(isRoof ? 'roofs' : 'walls', lookup, isRoof && hasColor, hi, getMaterials()));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
@@ -462,5 +660,6 @@ export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q:
     if (isRoof) res.roofs = mesh; else res.walls = mesh;
     group.add(mesh);
   }
+  for (const b of infos) if (isRemiza(b) && b.footprint.length >= 3) group.add(remizaDetails(b));
   return res;
 }

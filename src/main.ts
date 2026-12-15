@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loadAssets, type Assets } from './assets';
+import { loadAssets } from './assets';
 import { Heightmap, buildTerrain } from './terrain';
 import { buildBuildings } from './buildings';
 import { buildRoads } from './roads';
@@ -12,6 +12,7 @@ import { detectQuality } from './quality';
 import { TouchControls } from './touch';
 import { FpsWatch, applyBodyClasses, setupContextLoss, setupQualityControl, setupRotateHint, tryFullscreen } from './ui';
 import { createGfx } from './graphics';
+import { loadMaterials } from './materials';
 
 const q = new URLSearchParams(location.search);
 const assetsDir = /^[\w.-]+$/.test(q.get('assets') ?? '') ? q.get('assets')! : 'assets';
@@ -42,7 +43,12 @@ async function main() {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.info.autoReset = false; // postfx renders several passes per frame; reset once per frame so the F3 stats are the real totals
 
-  const assets: Assets = await loadAssets(assetsDir, setProgress, { terrainTexture: quality.terrainTexture });
+  let pAssets = 0, pTex = 0;
+  const mix = (label: string) => setProgress(pAssets * 0.8 + pTex * 0.2, label);
+  const [assets] = await Promise.all([
+    loadAssets(assetsDir, (f, l) => { pAssets = f; mix(l); }, { terrainTexture: quality.terrainTexture }),
+    loadMaterials(quality, (f, l) => { pTex = f; mix(l); }, renderer), // photo PBR textures (never rejects)
+  ]);
   const { meta } = assets;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 3000);

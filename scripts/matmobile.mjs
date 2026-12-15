@@ -1,0 +1,20 @@
+// Dev-only: Pixel 7 landscape at the default (mobile -> low) quality: network log of textures, console problems, screenshot.
+import { chromium, devices } from 'playwright';
+const url = process.env.URL || 'http://localhost:5177/';
+const d = devices['Pixel 7 landscape'];
+const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
+const ctx = await b.newContext({ ...d });
+const p = await ctx.newPage();
+const errs = [], reqs = [];
+p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errs.push(m.type() + ': ' + m.text().slice(0, 500)); });
+p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+p.on('requestfinished', async (r) => { if (/textures\//.test(r.url())) reqs.push(r.url().split('/textures/')[1]); });
+await p.goto(url + '?x=-30&z=10&yaw=1.2');
+await p.waitForFunction(() => document.getElementById('startbtn')?.style.display === 'inline-block' || document.body.dataset.error, null, { timeout: 300000 });
+console.log('quality:', await p.evaluate(() => JSON.stringify({ l: __g.quality.level, mobile: __g.quality.mobile })));
+await p.tap('#startbtn');
+await p.waitForTimeout(5000);
+await p.screenshot({ path: 'data/preview/mat_mobile_low.png' });
+console.log('texture requests:', JSON.stringify(reqs));
+console.log('console problems:', errs.length ? errs.join('\n') : 'none', '| error:', await p.evaluate(() => document.body.dataset.error || 'none'));
+await b.close();

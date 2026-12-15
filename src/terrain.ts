@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Assets } from './assets';
 import type { Quality } from './quality';
+import { getMaterials, layerMeans, layerTiles } from './materials';
 
 const DETAIL_GLSL = /* glsl */`
 float th21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
@@ -9,6 +10,16 @@ float tn(vec2 p){
   return mix(mix(th21(i), th21(i+vec2(1,0)), f.x), mix(th21(i+vec2(0,1)), th21(i+vec2(1,1)), f.x), f.y);
 }
 float relief(vec2 p){ return tn(p*2.7)*0.6 + tn(p*9.0)*0.3 + tn(p*31.0)*0.2; }
+#ifdef USE_TEX
+uniform highp sampler2DArray tGndA;
+#ifdef TEX_N
+uniform highp sampler2DArray tGndN;
+#endif
+uniform float uGTile[4];
+uniform vec3 uGMean[4];
+vec4 gW = vec4(0.0);   // grass / dirt / gravel weights, w = distance fade (set in the colour pass, used by the normal pass)
+float lumaG(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+#endif
 `;
 // Sampling of the orthophoto: one image, or 2x2 tiles (explicit-gradient lookups so mip levels match across the seams).
 const SAMPLE_GLSL = /* glsl */`
@@ -77,6 +88,44 @@ const DETAIL_MAIN = /* glsl */`
   b = mix(b, b * vec3(0.90, 1.10, 0.76), meadow * 0.45);
   b = mix(b, b * vec3(1.06, 1.0, 0.9), (1.0 - green) * 0.15);   // soil / paths slightly warmer
   diffuseColor.rgb = b;
+  #ifdef USE_TEX
+  {
+    // Photo detail up close: the ortho stays the base colour; grass / dirt / gravel textures (chosen by the ortho colour)
+    // contribute their colour-ratio detail (texel / material mean), so the result keeps the ortho hue.
+    float dT = length(vWP - cameraPosition);
+    float fadeT = 1.0 - smoothstep(25.0, 110.0, dT);
+    float mx = max(b.r, max(b.g, b.b)), mn = min(b.r, min(b.g, b.b));
+    float sat = (mx - mn) / (mx + 1e-3);
+    // default is grass (fields look pale / dry in the ortho); brown soil -> dirt, bright low-saturation grey -> gravel
+    float wd = smoothstep(0.20, 0.34, sat) * (1.0 - green);
+    float wr = (1.0 - wd) * (1.0 - green) * (1.0 - smoothstep(0.10, 0.2, sat)) * smoothstep(0.40, 0.62, lum);
+    float wg = max(1.0 - wd - wr, 0.0);
+    gW = vec4(wg, wd, wr, fadeT);
+    vec2 p = vec2(vWP.x, -vWP.z);
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    if (fadeT > 0.001) {
+      vec3 rg = vec3(0.0), rd = vec3(0.0), rr = vec3(0.0), ga = vec3(0.0);
+      if (wg > 0.01) {
+        vec3 g1 = textureGrad(tGndA, vec3(p / uGTile[0], 0.0), dx / uGTile[0], dy / uGTile[0]).rgb;
+        vec2 p2 = p * 0.2713 + vec2(0.37, 0.61);
+        vec3 g2 = textureGrad(tGndA, vec3(p2 / uGTile[0], 0.0), dx * 0.2713 / uGTile[0], dy * 0.2713 / uGTile[0]).rgb;
+        ga = sqrt(max(g1 * g2, vec3(1e-4)));  // geometric mean of the two scales: removes visible tiling, keeps the contrast
+        rg = ga / uGMean[0];
+      }
+      if (wd > 0.01) rd = textureGrad(tGndA, vec3(p / uGTile[1] + 0.21, 1.0), dx / uGTile[1], dy / uGTile[1]).rgb / uGMean[1];
+      if (wr > 0.01) rr = textureGrad(tGndA, vec3(p / uGTile[2] + 0.53, 2.0), dx / uGTile[2], dy / uGTile[2]).rgb / uGMean[2];
+      vec3 ratio = (rg * wg + rd * wd + rr * wr) / max(wg + wd + wr, 1e-3);
+      vec3 detail = mix(vec3(lumaG(ratio)), ratio, 0.6);
+      detail = clamp(detail, 0.25, 2.4);
+      float coarse = tn(vWP.xz*0.9)*0.5 + tn(vWP.xz*3.1)*0.3 + tn(vWP.xz*9.0)*0.2;
+      float k = 0.9 + 0.2*coarse;
+      vec3 outC = b * detail * k;
+      // the ortho is dry / pale in places: pull grass areas towards the photo grass colour (mown, fresh green) close up
+      outC = mix(outC, ga * 1.05 * k, wg * 0.55 * (1.0 - smoothstep(8.0, 90.0, dT)));
+      diffuseColor.rgb = mix(b, outC, fadeT);
+    }
+  }
+  #else
   float d = length(vWP - cameraPosition);
   float fade = 1.0 - smoothstep(10.0, 60.0, d);
   if (fade > 0.001) {
@@ -93,9 +142,26 @@ const DETAIL_MAIN = /* glsl */`
     tint = mix(tint, vec3(1.08, 0.97, 0.84), (1.0 - green) * (coarse - 0.4));                       // soil variation
     diffuseColor.rgb = mix(b, b * k * tint, fade);
   }
+  #endif
 }
 `;
 const NORMAL_MAIN = /* glsl */`
+#ifdef TEX_N
+{
+  if (gW.w > 0.001) {
+    vec2 p = vec2(vWP.x, -vWP.z);
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    vec2 nxy = vec2(0.0);
+    if (gW.x > 0.01) nxy += (textureGrad(tGndN, vec3(p / uGTile[0], 0.0), dx / uGTile[0], dy / uGTile[0]).rg * 2.0 - 1.0) * gW.x;
+    if (gW.y > 0.01) nxy += (textureGrad(tGndN, vec3(p / uGTile[1] + 0.21, 1.0), dx / uGTile[1], dy / uGTile[1]).rg * 2.0 - 1.0) * gW.y;
+    if (gW.z > 0.01) nxy += (textureGrad(tGndN, vec3(p / uGTile[2] + 0.53, 2.0), dx / uGTile[2], dy / uGTile[2]).rg * 2.0 - 1.0) * gW.z;
+    nxy /= max(gW.x + gW.y + gW.z, 1e-3);
+    float nzz = sqrt(max(1.0 - dot(nxy, nxy), 0.1));
+    vec3 gr = vec3(nxy.x, 0.0, -nxy.y) / nzz * 0.7 * (1.0 - smoothstep(10.0, 60.0, length(vWP - cameraPosition)));
+    normal = normalize(normal + (viewMatrix * vec4(gr, 0.0)).xyz);
+  }
+}
+#elif !defined(USE_TEX)
 {
   float dn = length(vWP - cameraPosition);
   float fn = 1.0 - smoothstep(6.0, 40.0, dn);
@@ -106,6 +172,7 @@ const NORMAL_MAIN = /* glsl */`
     normal = normalize(normal + (viewMatrix * vec4(gr, 0.0)).xyz);
   }
 }
+#endif
 `;
 
 export class Heightmap {
@@ -175,9 +242,17 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Qualit
     tTile0: { value: dummy }, tTile1: { value: dummy }, tTile2: { value: dummy }, tTile3: { value: dummy },
   };
   const mat = new THREE.MeshLambertMaterial();
+  const tex = getMaterials();
   mat.defines = {};
+  if (tex) { mat.defines.USE_TEX = ''; if (tex.ground.nr) mat.defines.TEX_N = ''; }
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
+    if (tex) {
+      sh.uniforms.tGndA = { value: tex.ground.a };
+      if (tex.ground.nr) sh.uniforms.tGndN = { value: tex.ground.nr };
+      sh.uniforms.uGTile = { value: layerTiles(tex.ground) };
+      sh.uniforms.uGMean = { value: layerMeans(tex.ground) };
+    }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec2 vTUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = transformed; vTUv = uv;');
@@ -186,7 +261,7 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Qualit
       .replace('#include <map_fragment>', 'diffuseColor *= orthoSample(vTUv);\n' + DETAIL_MAIN)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL_MAIN);
   };
-  mat.customProgramCacheKey = () => 'terrain-detail' + (mat.defines?.TILES !== undefined ? '-tiles' : '');
+  mat.customProgramCacheKey = () => 'terrain-detail' + (mat.defines?.TILES !== undefined ? '-tiles' : '') + (tex ? (tex.ground.nr ? '-tn' : '-t') : '');
   const m = new THREE.Mesh(g, mat);
   m.receiveShadow = true;
   m.frustumCulled = false;
@@ -201,7 +276,7 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Qualit
   if (a.orthoTiles && a.orthoTiles.cols === 2 && a.orthoTiles.rows === 2 && a.orthoTiles.images.length === 4) {
     // assets.ts already fetched the tiles (HTMLImageElement, flipped by THREE.Texture's default flipY).
     a.orthoTiles.images.forEach((im, i) => { uniforms['tTile' + i].value = mkTex(im); });
-    mat.defines = { TILES: '' };
+    mat.defines = { ...mat.defines, TILES: '' };
     mat.needsUpdate = true;
   } else if (t && q.terrainTexture === 'low' && t.low) {
     // assets.ts already loaded textures.low as a.ortho (same rule as in assets.ts)
@@ -210,7 +285,7 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Qualit
       ready = Promise.all(t.high.files.map(loadImg)).then((imgs) => {
         imgs.forEach((im, i) => { uniforms['tTile' + i].value = mkTex(im); });
         uniforms.tOrtho.value.dispose();
-        mat.defines = { TILES: '' };
+        mat.defines = { ...mat.defines, TILES: '' };
         mat.needsUpdate = true;
       }).catch((e) => console.warn('terrain tiles failed, keeping the single ortho:', e));
     } else if (q.terrainTexture === 'low' && t.low) {
