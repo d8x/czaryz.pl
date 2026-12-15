@@ -5,12 +5,21 @@ import type { Quality } from './quality';
 
 // Rural Polish plaster palette (sRGB), with repeats as weights: whites/creams dominate, pastel yellow/green/blue, grey cement render.
 const PLASTER = [
-  0xf3f1e8, 0xf3f1e8, 0xf6f3ea, 0xefe4c4, 0xefe4c4, 0xe9dcb0, 0xeee29c, 0xe6d27a, 0xf1d9a0,
-  0xcfdeb9, 0xc4d8b4, 0xbfd2e0, 0xb2c8dc, 0xd3e0dc, 0xb9b9b3, 0xa9aaa4, 0xcfcdc5, 0xe9c9b6, 0xdcc18b, 0xe4d3bb, 0xd8b9a8,
+  // whites / off-whites (most common)
+  0xf3f1e8, 0xf3f1e8, 0xf6f3ea, 0xf6f3ea, 0xeeebe0, 0xeeebe0, 0xf0ede2,
+  // cream, light beige
+  0xefe4c4, 0xefe4c4, 0xf0e6c8, 0xe6d9bd, 0xe4d6bb, 0xddd0b8,
+  // light grey
+  0xd6d4cd, 0xcfcdc5, 0xc4c3bd,
+  // pale yellow, pale salmon
+  0xf2e8b4, 0xeadfa8, 0xeccbb8, 0xe6c0aa,
+  // rare, desaturated pale green / blue
+  0xdde4d4, 0xd5dde4,
 ];
+const GREY_RENDER = [0xb9b9b3, 0xa9aaa4, 0xcfcdc5];
 const BRICK_RED = [0x9c4a35, 0x8c3f2c, 0xa8573d, 0x7e3b2c];
 const BRICK_SIL = [0xdad7cb, 0xcfccc0, 0xe2dfd3];
-const WOOD = [0x7a5a3a, 0x6a5038, 0x8a8071, 0x5f4a36];
+const WOOD = [0x7a5a3a, 0x6a5038, 0x5f4a36, 0x4e3c2c];
 const LW = 512; // lookup texture width (texels); 4 texels per building
 
 function hashStr(s: string): number {
@@ -29,11 +38,11 @@ function pickWall(b: BuildingInfo, h: number, facFrac: number): { type: number; 
     if (r1 < 0.34) return { type: 1, hex: BRICK_RED[Math.floor(r2 * BRICK_RED.length)] };
     if (r1 < 0.5) return { type: 2, hex: BRICK_SIL[Math.floor(r2 * BRICK_SIL.length)] };
     if (r1 < 0.8) return { type: 3, hex: WOOD[Math.floor(r2 * WOOD.length)] };
-    return { type: 4, hex: PLASTER[14 + Math.floor(r2 * 3)] };
+    return { type: 4, hex: GREY_RENDER[Math.floor(r2 * GREY_RENDER.length)] };
   }
   if (r1 < 0.05) return { type: 1, hex: BRICK_RED[Math.floor(r2 * BRICK_RED.length)] };
   if (r1 < 0.12) return { type: 2, hex: BRICK_SIL[Math.floor(r2 * BRICK_SIL.length)] };
-  if (r1 < 0.22) return { type: 4, hex: PLASTER[14 + Math.floor(r2 * 3)] };
+  if (r1 < 0.22) return { type: 4, hex: GREY_RENDER[Math.floor(r2 * GREY_RENDER.length)] };
   return { type: 0, hex: PLASTER[Math.floor(r2 * PLASTER.length)] };
 }
 

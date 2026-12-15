@@ -15,17 +15,42 @@ const SAMPLE_GLSL = /* glsl */`
 varying vec2 vTUv;
 #ifdef TILES
 uniform sampler2D tTile0; uniform sampler2D tTile1; uniform sampler2D tTile2; uniform sampler2D tTile3;
+vec4 tileLod(int id, vec2 l, float lod){
+  if (id == 0) return textureLod(tTile0, l, lod);
+  if (id == 1) return textureLod(tTile1, l, lod);
+  if (id == 2) return textureLod(tTile2, l, lod);
+  return textureLod(tTile3, l, lod);
+}
 vec4 orthoSample(vec2 uv){
   vec2 g = vec2(uv.x * 2.0, (1.0 - uv.y) * 2.0);
   vec2 gc = clamp(g, 0.0, 1.9999);
   vec2 id = floor(gc);
   // tiny inset so the bilinear footprint never reads outside the tile
   vec2 l = vec2(fract(gc.x), 1.0 - fract(gc.y));
-  vec2 hts = 0.5 / vec2(textureSize(tTile0, 0));   // tiles don't overlap: keep the bilinear footprint inside each tile (half texel)
+  vec2 sz = vec2(textureSize(tTile0, 0));
+  vec2 hts = 0.5 / sz;   // tiles don't overlap: keep the bilinear footprint inside each tile (half texel)
   l = clamp(l, hts, 1.0 - hts);
   vec2 dx = dFdx(vec2(g.x, -g.y)), dy = dFdy(vec2(g.x, -g.y));
-  if (id.y < 0.5) return id.x < 0.5 ? textureGrad(tTile0, l, dx, dy) : textureGrad(tTile1, l, dx, dy);
-  return id.x < 0.5 ? textureGrad(tTile2, l, dx, dy) : textureGrad(tTile3, l, dx, dy);
+  vec4 c;
+  if (id.y < 0.5) c = id.x < 0.5 ? textureGrad(tTile0, l, dx, dy) : textureGrad(tTile1, l, dx, dy);
+  else c = id.x < 0.5 ? textureGrad(tTile2, l, dx, dy) : textureGrad(tTile3, l, dx, dy);
+  // The pipeline's tiles differ by a few % in brightness along their shared edges, which shows as a seam line.
+  // Feather it: within SEAM texels of an edge, scale towards the average of both sides' (blurred) edge colours.
+  const float SEAM = 16.0, LOD = 1.5;
+  float ex = (g.x - 1.0) * sz.x, ey = (g.y - 1.0) * sz.y;
+  if (abs(ex) < SEAM) {
+    int row = id.y < 0.5 ? 0 : 2;
+    vec3 eA = tileLod(row, vec2(1.0 - hts.x, l.y), LOD).rgb, eB = tileLod(row + 1, vec2(hts.x, l.y), LOD).rgb;
+    float w = 1.0 - smoothstep(0.0, SEAM, abs(ex));
+    c.rgb *= pow((eB + 0.02) / (eA + 0.02), vec3((ex < 0.0 ? 0.5 : -0.5) * w));
+  }
+  if (abs(ey) < SEAM) {
+    int col = id.x < 0.5 ? 0 : 1;
+    vec3 eA = tileLod(col, vec2(l.x, hts.y), LOD).rgb, eB = tileLod(col + 2, vec2(l.x, 1.0 - hts.y), LOD).rgb;
+    float w = 1.0 - smoothstep(0.0, SEAM, abs(ey));
+    c.rgb *= pow((eB + 0.02) / (eA + 0.02), vec3((ey < 0.0 ? 0.5 : -0.5) * w));
+  }
+  return c;
 }
 #else
 uniform sampler2D tOrtho;
@@ -40,11 +65,17 @@ const DETAIL_MAIN = /* glsl */`
   float lum = dot(b, vec3(0.2126, 0.7152, 0.0722));
   float green = smoothstep(0.0, 0.04, b.g - max(b.r, b.b) * 1.03);
   float blueCast = clamp((b.b - max(b.r, b.g) * 0.98) / (lum + 0.02) * 3.0, 0.0, 1.0);  // baked ortho shadows are bluish
-  b = mix(b, vec3(lum) * vec3(1.1, 1.04, 0.84), blueCast * 0.55);
-  b *= 1.0 + 0.5 * (1.0 - smoothstep(0.0, 0.1, lum));           // lift the darkest baked shadows
-  b = mix(vec3(lum), b, 1.16);
-  b = mix(b, b * vec3(0.84, 1.14, 0.70), green * 0.55);
-  b = mix(b, b * vec3(1.06, 1.0, 0.9), (1.0 - green) * 0.25);   // soil / paths slightly warmer
+  b = mix(b, vec3(lum) * vec3(1.1, 1.04, 0.84), blueCast * 0.4);
+  // the ortho is already de-shadowed; the lighting + tone mapping (exposure 0.55, ACES) still render it ~40% darker, so lift the albedo
+  float lum2 = dot(b, vec3(0.2126, 0.7152, 0.0722));
+  b += vec3(0.040, 0.050, 0.024) * (1.0 - smoothstep(0.0, 0.12, lum2));   // fill remaining dark smudges (tree shadows, wet soil)
+  b *= 1.34;
+  b = mix(vec3(dot(b, vec3(0.2126, 0.7152, 0.0722))), b, 1.18);
+  b = mix(b, b * vec3(0.93, 1.13, 0.74), green * 0.5);
+  // dull grey-green meadow pixels (dry grass in the ortho) get a fresher sunny-meadow tint; bright / dark pixels (roofs, gravel, asphalt) stay
+  float meadow = (1.0 - green) * (1.0 - smoothstep(0.30, 0.55, lum)) * smoothstep(0.02, 0.07, lum);
+  b = mix(b, b * vec3(0.90, 1.10, 0.76), meadow * 0.45);
+  b = mix(b, b * vec3(1.06, 1.0, 0.9), (1.0 - green) * 0.15);   // soil / paths slightly warmer
   diffuseColor.rgb = b;
   float d = length(vWP - cameraPosition);
   float fade = 1.0 - smoothstep(10.0, 60.0, d);
@@ -190,5 +221,6 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Qualit
     }
   }
   m.userData.ready = ready;
+  m.userData.uniforms = uniforms;   // dev: window.__g.scene terrain mesh
   return m;
 }

@@ -51,9 +51,9 @@ function lowDeciduous() {
   const trunk = strip(new THREE.CylinderGeometry(0.07, 0.1, 0.5, 5, 1, true));
   trunk.translate(0, 0.25, 0);
   const crown = strip(new THREE.IcosahedronGeometry(1, 1));
-  crown.scale(1, 0.36, 1);
+  crown.scale(1, 0.32, 1);
   crown.translate(0, 0.66, 0);
-  return mergeParts([toPart(paintFlat(trunk, 0.1, 0.06, 0.03)), toPart(paintFlat(crown, 0.09, 0.25, 0.05))]);
+  return mergeParts([toPart(paintFlat(trunk, 0.1, 0.06, 0.03)), toPart(paintFlat(crown, 0.14, 0.32, 0.07))]);
 }
 function lowConifer() {
   const trunk = strip(new THREE.CylinderGeometry(0.05, 0.08, 0.3, 5, 1, true));
@@ -75,7 +75,7 @@ function blobCluster(blobs: Blob[], seed: number, base: [number, number, number]
   cx /= blobs.length; cy /= blobs.length; cz /= blobs.length;
   const v = new THREE.Vector3(), rad = new THREE.Vector3(), glob = new THREE.Vector3(), nn = new THREE.Vector3();
   blobs.forEach((b, bi) => {
-    let ico: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, detail);
+    let ico: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, bi < 2 ? detail : Math.max(detail - 1, 1)); // the two main blobs keep full detail
     ico.deleteAttribute('uv'); ico.deleteAttribute('normal');
     ico = mergeVertices(ico, 1e-4);
     const p = ico.getAttribute('position');
@@ -87,18 +87,18 @@ function blobCluster(blobs: Blob[], seed: number, base: [number, number, number]
       const k = 1 + disp * ((n1 - 0.5) * 2 + (n2 - 0.5) * 0.9);
       v.set(b.c[0] + rad.x * b.r[0] * k, b.c[1] + rad.y * b.r[1] * k, b.c[2] + rad.z * b.r[2] * k);
       // soft normal: mix of the blob's own radial direction and the direction away from the crown centre
-      glob.set((v.x - cx) / 1, (v.y - cy) / 0.28, (v.z - cz) / 1).normalize();
+      glob.set((v.x - cx) / 1, (v.y - cy) / 0.5, (v.z - cz) / 1).normalize();
       nn.copy(rad).multiplyScalar(0.55).addScaledVector(glob, 0.45).normalize();
       // AO: darker toward the crown bottom and wherever other blobs overlap this vertex
       const yy = Math.min(Math.max((v.y - ymin) / Math.max(ymax - ymin, 1e-3), 0), 1);
-      let ao = 0.42 + 0.58 * Math.pow(yy, 0.8);
+      let ao = 0.62 + 0.38 * Math.pow(yy, 0.8);
       let occ = 0;
       blobs.forEach((b2, bj) => {
         if (bj === bi) return;
         const d = Math.hypot((v.x - b2.c[0]) / b2.r[0], (v.y - b2.c[1]) / b2.r[1], (v.z - b2.c[2]) / b2.r[2]);
         if (d < 1.15) occ += (1.15 - d) * 0.75;
       });
-      ao *= 1 - Math.min(occ, 0.65);
+      ao *= 1 - Math.min(occ, 0.4);
       // sun-facing (upper) side picks up a warmer, yellower green
       const tip = Math.max(0, nn.y) * 0.8 + noise3(v.x * 4, v.y * 4, v.z * 4 + seed) * 0.35;
       out.pos.push(v.x, v.y, v.z);
@@ -145,21 +145,26 @@ function tube(a: THREE.Vector3, b: THREE.Vector3, ra: number, rb: number, col: [
 function highDeciduous(nBlobs: number, seed: number): THREE.BufferGeometry {
   const rnd = mulberry32(seed * 977 + 13);
   const blobs: Blob[] = [];
-  const baseY = 0.6;
-  // one central, higher blob + a ring of lower ones
-  blobs.push({ c: [0, baseY + 0.1, 0], r: [0.6, 0.3, 0.6] });
-  for (let i = 1; i < nBlobs; i++) {
-    const a = (i / (nBlobs - 1)) * Math.PI * 2 + rnd() * 0.9;
-    const d = 0.38 + rnd() * 0.22;
-    blobs.push({ c: [Math.cos(a) * d, baseY - 0.02 + (rnd() - 0.5) * 0.16, Math.sin(a) * d], r: [0.5 + rnd() * 0.2, 0.22 + rnd() * 0.08, 0.5 + rnd() * 0.2] });
+  // Crown occupies y in [~0.33, ~0.97] of the tree height (unit y), x/z in [-1, 1] crown radii. Blobs are spread in a
+  // 3D cluster (lower ring, mid ring, upper ring, top) so the crown reads round, not like a flat umbrella.
+  blobs.push({ c: [0, 0.66, 0], r: [0.58, 0.26, 0.58] });
+  blobs.push({ c: [0, 0.82, 0], r: [0.44, 0.17, 0.44] });
+  const n = Math.max(nBlobs, 4) + 1;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rnd() * 0.8;
+    const layer = i % 3;                                  // 0 low, 1 mid, 2 high
+    const d = (layer === 1 ? 0.5 : 0.42) + rnd() * 0.18;
+    const cy = [0.47, 0.64, 0.78][layer] + (rnd() - 0.5) * 0.06;
+    const s = [0.45, 0.5, 0.4][layer] + rnd() * 0.12;
+    blobs.push({ c: [Math.cos(a) * d, cy, Math.sin(a) * d], r: [s, 0.19 + rnd() * 0.05, s] });
   }
-  const crown = blobCluster(blobs, seed, [0.095, 0.21, 0.04], 2, 0.2, [0.085, 0.13, 0.015]);
-  const bark: [number, number, number] = [0.13, 0.095, 0.07];
+  const crown = blobCluster(blobs, seed, [0.16, 0.34, 0.07], 2, 0.2, [0.12, 0.17, 0.02]);
+  const bark: [number, number, number] = [0.2, 0.15, 0.11];
   const parts: Part[] = [crown];
-  parts.push(tube(new THREE.Vector3(0, -0.02, 0), new THREE.Vector3(0.02, 0.5, 0.01), 0.055, 0.03, bark, 6, 0.55));
+  parts.push(tube(new THREE.Vector3(0, -0.02, 0), new THREE.Vector3(0.02, 0.5, 0.01), 0.05, 0.028, bark, 6, 0.55));
   for (let i = 0; i < 3; i++) {
     const a = rnd() * 6.28;
-    parts.push(tube(new THREE.Vector3(0.02, 0.42, 0.01), new THREE.Vector3(Math.cos(a) * 0.4, 0.66, Math.sin(a) * 0.4), 0.02, 0.008, bark, 4, 0.8));
+    parts.push(tube(new THREE.Vector3(0.02, 0.4, 0.01), new THREE.Vector3(Math.cos(a) * 0.35, 0.62, Math.sin(a) * 0.35), 0.018, 0.008, bark, 4, 0.8));
   }
   return mergeParts(parts);
 }
@@ -218,21 +223,25 @@ function highSpruce(seed: number): THREE.BufferGeometry {
   return mergeParts(parts);
 }
 
-/** Forest pine: tall bare reddish trunk, small irregular crown on top. */
+/** Forest pine: tall trunk, fuller oval crown in the upper ~half, blobs spread vertically. */
 function highPine(seed: number): THREE.BufferGeometry {
   const rnd = mulberry32(seed * 131 + 7);
-  const blobs: Blob[] = [];
-  const n = 4;
+  const blobs: Blob[] = [{ c: [0, 0.82, 0], r: [0.5, 0.17, 0.5] }, { c: [0, 0.94, 0], r: [0.3, 0.1, 0.3] }];
+  const n = 5;
   for (let i = 0; i < n; i++) {
-    const a = rnd() * 6.28, d = i === 0 ? 0 : 0.3 + rnd() * 0.25;
-    blobs.push({ c: [Math.cos(a) * d, 0.7 + i * 0.07 + (rnd() - 0.5) * 0.04, Math.sin(a) * d], r: [0.58 - i * 0.04, 0.085 + rnd() * 0.03, 0.58 - i * 0.04] });
+    const a = (i / n) * Math.PI * 2 + rnd() * 0.8;
+    const layer = i % 3;
+    const d = 0.3 + rnd() * 0.25 - layer * 0.04;
+    const cy = [0.58, 0.7, 0.82][layer] + (rnd() - 0.5) * 0.05;
+    const s = 0.42 + rnd() * 0.14 - layer * 0.04;
+    blobs.push({ c: [Math.cos(a) * d, cy, Math.sin(a) * d], r: [s, 0.12 + rnd() * 0.04, s] });
   }
-  const crown = blobCluster(blobs, seed + 50, [0.08, 0.18, 0.1], 2, 0.28, [0.05, 0.08, 0.02]);
-  const bark: [number, number, number] = [0.2, 0.1, 0.055];
-  const parts: Part[] = [crown, tube(new THREE.Vector3(0, -0.02, 0), new THREE.Vector3(0.015, 0.84, 0.01), 0.07, 0.025, bark, 6, 0.55)];
+  const crown = blobCluster(blobs, seed + 50, [0.16, 0.31, 0.12], 2, 0.26, [0.07, 0.1, 0.02]);
+  const bark: [number, number, number] = [0.22, 0.12, 0.07];
+  const parts: Part[] = [crown, tube(new THREE.Vector3(0, -0.02, 0), new THREE.Vector3(0.015, 0.85, 0.01), 0.06, 0.022, bark, 6, 0.55)];
   for (let i = 0; i < 3; i++) {
     const a = rnd() * 6.28;
-    parts.push(tube(new THREE.Vector3(0.01, 0.55 + i * 0.07, 0), new THREE.Vector3(Math.cos(a) * 0.3, 0.66 + i * 0.07, Math.sin(a) * 0.3), 0.02, 0.008, bark, 4, 0.8));
+    parts.push(tube(new THREE.Vector3(0.01, 0.52 + i * 0.06, 0), new THREE.Vector3(Math.cos(a) * 0.3, 0.64 + i * 0.07, Math.sin(a) * 0.3), 0.016, 0.007, bark, 4, 0.8));
   }
   return mergeParts(parts);
 }
@@ -345,13 +354,16 @@ export function buildTrees(data: Float32Array, meta: unknown, q: Quality): THREE
         const hash = hashAt(i, 4.1, 7.7, 9341.7);
         p.set(data[i * stride], data[i * stride + 1] - 0.1, data[i * stride + 2]);
         qt.setFromAxisAngle(up, hash * 6.283);
-        const r = Math.max(data[i * stride + 4], 0.6), h = Math.max(data[i * stride + 3], 2);
+        const h = Math.max(data[i * stride + 3], 2);
+        // keep crowns compact: deciduous width <= ~1.3x crown height (crown ~0.64 h), conifer width <= 0.45 h
+        const rMax = conifer ? 0.225 * h : 0.42 * h;
+        const r = Math.min(Math.max(data[i * stride + 4], 0.6), Math.max(rMax, 0.6));
         s.set(r, h, r);
         m4.compose(p, qt, s);
         im.setMatrixAt(k, m4);
         const v = 0.8 + hash * 0.4;
         if (conifer) col.setRGB(v, v * (0.95 + hash * 0.1), v * (0.95 + hash * 0.25));
-        else col.setRGB(v * (0.8 + hash * 0.6), v, v * (0.8 + hash * 0.3));
+        else col.setRGB(v * (0.85 + hash * 0.5), v * (0.95 + hash * 0.25), v * (0.8 + hash * 0.3));
         void tall;
         im.setColorAt(k, col);
       });

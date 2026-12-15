@@ -42,7 +42,7 @@ export class TouchControls {
   private isButton(t: EventTarget | null) { return t instanceof Element && !!t.closest('button'); }
 
   private start(e: TouchEvent) {
-    if (!this.enabled) return;
+    if (!this.enabled || document.body.classList.contains('bigmap')) return;
     for (const t of Array.from(e.changedTouches)) {
       if (this.isButton(t.target)) continue; // buttons handle their own taps
       if (e.cancelable) e.preventDefault();

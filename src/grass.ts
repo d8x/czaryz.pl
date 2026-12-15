@@ -53,7 +53,7 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
   for (let i = 0; i < mw * mh; i++) {
     const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
     const greenness = g - Math.max(r * 0.98, b * 1.04);   // green dominates (fields, lawns), not grey roofs/soil
-    let d = Math.min(Math.max((greenness - 1) / 16, 0), 1);
+    let d = Math.min(Math.max((greenness + 5) / 16, 0), 1);
     if (g > 205) d = 0;                                   // very bright: roofs/concrete/sun glare
     d *= 1 - Math.min(blocked[i * 4] / 200, 1);
     data[i * 4] = r; data[i * 4 + 1] = g; data[i * 4 + 2] = b;
@@ -72,16 +72,16 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
   // ---- geometry: a tuft of 3 bent blades ----
   const rnd = mulberry32(99);
   const tp: number[] = [];                               // x, y(0..1 height param), z
-  for (let b = 0; b < 3; b++) {
-    const ang = (b / 3) * Math.PI + rnd() * 0.5;
-    const lean = 0.05 + rnd() * 0.12;
-    const wd = 0.028 + rnd() * 0.012;
+  for (let b = 0; b < 4; b++) {
+    const ang = (b / 4) * Math.PI + rnd() * 0.5;
+    const lean = 0.04 + rnd() * 0.09;
+    const wd = 0.034 + rnd() * 0.012;
     const ox = (rnd() - 0.5) * 0.06, oz = (rnd() - 0.5) * 0.06;
     const dx = Math.cos(ang), dz = Math.sin(ang);
     const lx = -dz * lean, lz = dx * lean;
     // blade as two stacked triangles-quads: base quad -> mid -> tip
     const seg = [
-      [-wd, 0, 0], [wd, 0, 0], [-wd * 0.7, 0.5, 0.5], [wd * 0.7, 0.5, 0.5], [0, 1, 1],
+      [-wd, 0, 0], [wd, 0, 0], [-wd * 0.8, 0.5, 0.5], [wd * 0.8, 0.5, 0.5], [0, 1, 1],
     ];
     const P = seg.map(([w, y, t]) => [ox + dx * w + lx * t, y, oz + dz * w + lz * t]);
     tp.push(...P[0], ...P[1], ...P[2], ...P[1], ...P[3], ...P[2], ...P[2], ...P[3], ...P[4]);
@@ -90,7 +90,7 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
   ig.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
 
   const R = q.grassRadius, S = 2 * R;
-  const CELLG = 0.55;
+  const CELLG = q.level === 'high' ? 0.4 : 0.5;   // lattice spacing: denser near the player (instances fade out toward the radius)
   const n1 = Math.ceil(S / CELLG);
   const count = n1 * n1;
   const off = new Float32Array(count * 4);
@@ -138,11 +138,11 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
         float fadeD = 1.0 - smoothstep(uRadius * 0.65, uRadius, dist);
         float alive = step(aOff.z * 0.9 + 0.05, dens) * step(0.02, fadeD);
         if (alive < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vT = 0.0; return; }
-        float hh = (0.2 + 0.32 * aOff.w) * (0.55 + 0.45 * dens) * fadeD;
+        float hh = (0.14 + 0.2 * aOff.w) * (0.6 + 0.4 * dens) * fadeD;
         float yaw = aOff.w * 6.2832 + aOff.z * 3.0;
         float cs = cos(yaw), sn = sin(yaw);
         vec3 lp = position;
-        vec2 xz = vec2(lp.x * cs - lp.z * sn, lp.x * sn + lp.z * cs) * (0.8 + 0.8 * aOff.w);
+        vec2 xz = vec2(lp.x * cs - lp.z * sn, lp.x * sn + lp.z * cs) * (0.7 + 0.5 * aOff.w);
         float t = lp.y;
         float bend = sin(uTime * 1.9 + wxz.x * 0.8 + wxz.y * 0.55) * 0.55 + sin(uTime * 2.7 + wxz.y * 1.4) * 0.3
                    + 0.5 * sin(uTime * 0.6 + wxz.x * 0.11);
@@ -151,9 +151,9 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
         // colour: ortho tint, graded greener; darker at the root, lighter at the tip
         vec3 o = pow(m.rgb, vec3(2.2));
         float lum = dot(o, vec3(0.2126, 0.7152, 0.0722));
-        o = mix(vec3(lum), o, 1.16) * vec3(0.84, 1.14, 0.70);
-        o = max(o, vec3(0.012, 0.03, 0.006));
-        float ao = mix(0.38, 1.25, smoothstep(0.0, 0.9, t));
+        o = mix(vec3(lum), o, 1.1) * vec3(0.98, 1.16, 0.74) * 1.3;
+        o = max(o, vec3(0.03, 0.06, 0.012));
+        float ao = mix(0.62, 1.15, smoothstep(0.0, 0.9, t));
         float v = 0.8 + 0.4 * fract(aOff.z * 17.0);
         vCol = o * ao * v * 1.15;
         vT = t;

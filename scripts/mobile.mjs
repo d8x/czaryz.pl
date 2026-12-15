@@ -1,0 +1,51 @@
+// Dev-only: Pixel 7 landscape touch test at q=low. Joystick via CDP Input.dispatchTouchEvent, reads window.__g.player.
+import { chromium, devices } from 'playwright';
+const url = process.env.URL || 'http://localhost:5176/';
+const d = devices['Pixel 7'];
+const vp = { width: d.viewport.height, height: d.viewport.width };
+const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
+const ctx = await b.newContext({ ...d, viewport: vp, screen: vp, hasTouch: true, isMobile: true });
+const p = await ctx.newPage();
+const errs = [], reqs = [];
+p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errs.push(m.type() + ': ' + m.text().slice(0, 500)); });
+p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+p.on('request', (r) => { if (/\.(jpg|png|glb|bin|f32)(\?|$)/.test(r.url())) reqs.push(r.url().split('/').pop()); });
+await p.goto(url + '?q=low');
+await p.waitForFunction(() => document.getElementById('startbtn')?.style.display === 'inline-block' || document.body.dataset.error, null, { timeout: 300000 });
+console.log('start button text:', await p.evaluate(() => document.getElementById('startbtn').textContent));
+console.log('mobile class:', await p.evaluate(() => document.body.classList.contains('mobile')), 'quality:', await p.evaluate(() => JSON.stringify({ l: __g.quality.level, grass: __g.quality.grass, postfx: __g.quality.postfx, tex: __g.quality.terrainTexture })));
+await p.screenshot({ path: 'data/preview/final_mobile_start.png' });
+await p.tap('#startbtn');
+await p.waitForFunction(() => document.body.dataset.walking === '1');
+await p.waitForTimeout(3000);
+const cdp = await ctx.newCDPSession(p);
+const pos = () => p.evaluate(() => ({ x: __g.player.pos.x, z: __g.player.pos.z, yaw: __g.player.yaw }));
+const jr = await p.evaluate(() => { const r = document.getElementById('joy').getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, R: r.width / 2 }; });
+const before = await pos();
+const t = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
+await t('touchStart', [{ x: jr.cx, y: jr.cy, id: 1 }]);
+await t('touchMove', [{ x: jr.cx, y: jr.cy - jr.R * 0.7, id: 1 }]);   // push up = forward
+await p.waitForTimeout(4000);
+const mid = await pos();
+await p.screenshot({ path: 'data/preview/final_mobile_pixel7_low.png' });
+await t('touchEnd', []);
+await p.waitForTimeout(3000);
+const rel1 = await pos();
+await p.waitForTimeout(3000);
+const rel2 = await pos();
+console.log('after release: stopped =', Math.hypot(rel2.x - rel1.x, rel2.z - rel1.z) < 0.01, JSON.stringify(rel1), JSON.stringify(rel2));
+// look-drag on the right half
+await t('touchStart', [{ x: vp.width * 0.7, y: vp.height * 0.5, id: 2 }]);
+for (let i = 1; i <= 5; i++) await t('touchMove', [{ x: vp.width * 0.7 + i * 30, y: vp.height * 0.5, id: 2 }]);
+await t('touchEnd', []);
+const after = await pos();
+console.log('player before', JSON.stringify(before), 'during joystick', JSON.stringify(mid), 'after look-drag', JSON.stringify(after));
+console.log('moved metres:', Math.hypot(mid.x - before.x, mid.z - before.z).toFixed(2), 'yaw change from drag:', (after.yaw - mid.yaw).toFixed(3));
+// big map: close button must not overlap the touch buttons
+await p.tap('#tmap'); await p.waitForTimeout(800);
+const vis = await p.evaluate(() => ({ touchDisplay: getComputedStyle(document.getElementById('touch')).display, close: getComputedStyle(document.getElementById('bigclose')).display }));
+console.log('bigmap open:', JSON.stringify(vis));
+await p.screenshot({ path: 'data/preview/final_mobile_bigmap.png' });
+console.log('network:', JSON.stringify(reqs.reduce((a, f) => ((a[f] = (a[f] || 0) + 1), a), {})));
+console.log('console problems:', errs.length ? errs.join('\n') : 'none');
+await b.close();

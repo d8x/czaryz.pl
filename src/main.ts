@@ -40,6 +40,7 @@ async function main() {
   renderer.toneMappingExposure = 0.55;
   renderer.shadowMap.enabled = quality.shadows && q.get('shadows') !== '0';
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.info.autoReset = false; // postfx renders several passes per frame; reset once per frame so the F3 stats are the real totals
 
   const assets: Assets = await loadAssets(assetsDir, setProgress, { terrainTexture: quality.terrainTexture });
   const { meta } = assets;
@@ -119,6 +120,7 @@ async function main() {
 
   setProgress(1, 'Gotowe');
   $('loadtxt').textContent = 'Gotowe';
+  if (quality.mobile) btn.textContent = 'Dotknij, aby rozpocząć';
   btn.style.display = 'inline-block';
 
   let frames = 0, tAcc = 0, fps = 0, last = performance.now();
@@ -126,6 +128,7 @@ async function main() {
     const now = performance.now();
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
+    renderer.info.reset();
     const locked = document.pointerLockElement === canvas;
     player.update(dt, quality.mobile ? touchActive : locked || autostart);
     if (running && (quality.mobile ? touchActive : locked || autostart)) fpsWatch.tick();

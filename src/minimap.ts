@@ -17,6 +17,7 @@ export class Minimap {
   private bigClose = document.getElementById('bigclose')!;
   toggleBig(v = !this.bigOpen) {
     this.bigOpen = v;
+    document.body.classList.toggle('bigmap', v);   // CSS hides the touch buttons so they don't overlap the close button
     this.big.style.display = v ? 'block' : 'none';
     this.bigClose.style.display = v && document.body.classList.contains('mobile') ? 'block' : 'none';
   }
