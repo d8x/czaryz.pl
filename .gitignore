@@ -8,3 +8,5 @@ dist/
 data/work/*.pkl
 data/preview/
 ZADANIE.md
+.claude/
+__pycache__/
