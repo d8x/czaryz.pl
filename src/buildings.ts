@@ -725,6 +725,17 @@ function latticeTexture(): THREE.CanvasTexture {
 
 /** Decor for the fire station / community hall (Czaryz 37): entrance porch with its own gable, two chimneys, red lettering
  *  decals on the road-facing facade and a red metal fence with diamond-lattice panels along the north and west plot fronts. */
+/** red sectional garage door: horizontal panel lines on a #b5332e field with a darker frame */
+function textTexturePanels(): THREE.CanvasTexture {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#7a1f1c'; x.fillRect(0, 0, 128, 128);
+  x.fillStyle = '#b5332e'; x.fillRect(5, 5, 118, 123);
+  x.fillStyle = 'rgba(60,10,8,0.55)'; for (let k = 1; k < 6; k++) x.fillRect(5, 5 + k * 20.5, 118, 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
 function remizaDetails(b: BuildingInfo, walls: THREE.BufferGeometry | undefined, hm?: Height): THREE.Group {
   const grp = new THREE.Group();
   const fp = b.footprint;
@@ -773,6 +784,21 @@ function remizaDetails(b: BuildingInfo, walls: THREE.BufferGeometry | undefined,
   porch.castShadow = porch.receiveShadow = true;
   porch.frustumCulled = false;
   grp.add(porch);
+
+  // ---- large red garage door (wozownia) on the east gable, the side facing the road to Bałków ----
+  {
+    const east = edges.reduce((pp, e) => (e.nx > pp.nx ? e : pp));
+    if (east !== north && east.len > 5) {
+      const mx = east.a[0] + east.dx * east.len / 2, mz = east.a[1] + east.dz * east.len / 2;
+      const DW = 3.4, DH = 3.0;
+      const tex = textTexturePanels();
+      const door = new THREE.Mesh(new THREE.PlaneGeometry(DW, DH), new THREE.MeshStandardMaterial({ map: tex, color: 0xffffff, roughness: 0.6, metalness: 0.2, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      door.position.set(mx + east.nx * 0.04, y0 + DH / 2, mz + east.nz * 0.04);
+      door.rotation.y = Math.atan2(east.nx, east.nz);
+      door.castShadow = false; door.frustumCulled = false;
+      grp.add(door);
+    }
+  }
 
   // ---- two chimneys on the ridge ----
   let cx = 0, cz = 0;

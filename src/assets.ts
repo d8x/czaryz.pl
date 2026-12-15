@@ -19,12 +19,14 @@ export interface Look {
 }
 export interface FenceLine { i: number; type: string; h: number; rgb: RGB; src: string; pts: [number, number][] }
 export interface Props {
-  poles: { x: number; z: number; lamp: number; dx: number; dz: number }[];
+  poles: { x: number; z: number; lamp: number; dx: number; dz: number; stork?: number }[];
   wires: [number, number][];
   signs: { kind: string; text: string; arrow?: string; x: number; z: number; yaw: number }[];
   pv: { x: number; z: number; yaw: number; cols: number; rows: number; big: number }[];
   shrines: { x: number; z: number; yaw: number }[];
   busStops: { x: number; z: number; yaw: number }[];
+  boards?: { x: number; z: number; yaw: number }[];
+  veg?: { kind: 'hedge' | 'thuja' | 'shrub'; h: number; rgb: RGB | null; pts: [number, number][] }[];
 }
 export interface BuildingInfo {
   i: number; id: string; source: string; footprint: [number, number][];

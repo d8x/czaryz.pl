@@ -7,7 +7,7 @@ Frame: x = E - E0, z = -(N - N0).
 import json, math, re, zlib, collections
 from pathlib import Path
 from shapely.geometry import Polygon, LineString, Point, MultiLineString
-from shapely.ops import substring
+from shapely.ops import substring, unary_union
 from shapely.strtree import STRtree
 from shapely import difference
 
@@ -60,6 +60,14 @@ def accent_rgb(text):
     return None
 
 
+def roof_guess(rc, key):
+    """roof material from the colour alone (satellite-only entries): light grey -> eternit/trapez, red-brown -> tile, dark -> blachodachowka/trapez"""
+    r, g, b = rc; lum = 0.3 * r + 0.59 * g + 0.11 * b; k = crc('rm', key) % 3
+    if lum > 150 and abs(r - b) < 25: return ('eternit', 'trapez', 'eternit')[k]
+    if r - b > 35: return ('blachodachowka', 'ceramic', 'blachodachowka')[k]
+    return ('blachodachowka', 'trapez', 'blachodachowka')[k]
+
+
 def survey_look(s):
     """derived `look` of one visible survey entry (None when nothing usable)"""
     conf = s['confidence']; L = {}
@@ -68,9 +76,11 @@ def survey_look(s):
     if wm and wc:
         L['wall'] = dict(mat=wm, rgb=wc)
     rm = ROOF.get(r.get('material')); rc = col(r.get('color'))
+    if rc and not rm and not w:         # satellite-only entry: roof colour and shape, material guessed from the colour
+        rm = roof_guess(rc, s['i'])
     if rm and rc:
         L['roof'] = dict(mat=rm, rgb=rc)
-    if conf == 'low':
+    if conf == 'low' or s.get('source') == 'satelita':
         return L or None
     if 'wall' in L:
         a = accent_rgb(w.get('accent')); pl = col(w.get('plinth'))
@@ -134,7 +144,16 @@ def build_looks(B, S):
     for s in S['buildings']:
         if not s['visible']: continue
         L = survey_look(s)
-        if L and 0 <= s['i'] < len(B): looks[s['i']] = L; n_s[s['confidence']] += 1
+        if L and 0 <= s['i'] < len(B) and B[s['i']]['source'] != 'construction': looks[s['i']] = L; n_s[s['confidence']] += 1
+    # surveyed entries that only know the roof (satellite) borrow a sampled wall; marked d=2 (roof surveyed, wall sampled)
+    n_p = 0
+    for b in B:
+        L = looks.get(b['i'])
+        if L and 'wall' not in L and b['source'] != 'construction':
+            P = pool[bcat(b)]; pick = P[crc('look', b['id']) % len(P)]
+            j = (rnd('jit', b['id']) - 0.5) * 0.08
+            L['wall'] = dict(mat=pick['wall']['mat'], rgb=[max(0, min(255, int(round(v * (1 + j))))) for v in pick['wall']['rgb']])
+            L['d'] = 2; n_p += 1
     # sampled defaults for everything else
     n_d = 0
     for b in B:
@@ -147,7 +166,7 @@ def build_looks(B, S):
         L = dict(wall=dict(mat=pick['wall']['mat'], rgb=jit(pick['wall']['rgb'])), roof=dict(mat=pick['roof']['mat'], rgb=jit(pick['roof']['rgb'])), d=1)
         if 'chimneys' in pick['roof']: L['roof']['chimneys'] = pick['roof']['chimneys']
         looks[i] = L; n_d += 1
-    return looks, dict(surveyed=dict(n_s), defaults=n_d, pool={k: len(v) for k, v in pool.items()}), fence_pool, house_fence_total
+    return looks, dict(surveyed=dict(n_s), roof_only_wall_sampled=n_p, defaults=n_d, pool={k: len(v) for k, v in pool.items()}), fence_pool, house_fence_total
 
 
 # ============================================================ geometry helpers
@@ -290,6 +309,10 @@ def build_props(B, R, O, S, E0, N0, T_FWD):
         t = o['type']; det = (o.get('details') or '').lower()
         if t in ('słup energetyczny betonowy', 'latarnia'):
             anchors.append(dict(xy=loc(o['lat'], o['lon']), compass=o.get('side'), lamp=(t == 'latarnia' or bool(re.search(r'lamp|latarni', det)))))
+    for o in S.get('poles', []):        # round 2 pole inventory (R0, R1, R16); same pole as a street_object anchor when < 6 m apart
+        xy = loc(*o['at'])
+        if any(math.hypot(xy[0] - a['xy'][0], xy[1] - a['xy'][1]) < 6 for a in anchors): continue
+        anchors.append(dict(xy=xy, compass=o.get('side'), lamp=bool(o.get('lamp'))))
     poles = []     # dict(x, z, lamp, ri, s, src)
     taken = []
     def ok_at(x, z):
@@ -413,15 +436,79 @@ def build_props(B, R, O, S, E0, N0, T_FWD):
         return round(math.atan2(q.x - o['x'], q.y - o['z']), 3)
     shr = [dict(x=o['x'], z=o['z'], yaw=to_road(o)) for o in O.get('shrines', [])]
     bus = [dict(x=o['x'], z=o['z'], yaw=to_road(o)) for o in O.get('busStops', [])]
-    P = dict(poles=[dict(x=round(p['x'], 2), z=round(p['z'], 2), lamp=int(bool(p['lamp'])), dx=round(p['dx'], 3), dz=round(p['dz'], 3)) for p in poles],
-             wires=sorted([list(map(int, w)) for w in wires]), signs=signs, pv=pv, shrines=shr, busStops=bus)
+    # stork nest: on the pole nearest to the surveyed nest position (< 8 m)
+    stork = set()
+    for it in S.get('street_items', []):
+        if 'bocian' in (it.get('details') or '') and poles:
+            xy = loc(*it['at']); k = min(range(len(poles)), key=lambda k: math.hypot(poles[k]['x'] - xy[0], poles[k]['z'] - xy[1]))
+            if math.hypot(poles[k]['x'] - xy[0], poles[k]['z'] - xy[1]) < 8: stork.add(k)
+    boards = []
+    for it in S.get('street_items', []):
+        if it.get('type') == 'tablica ogłoszeń':
+            xy = loc(*it['at']); near = min(allroads, key=lambda t: t[1].distance(Point(xy)))
+            q = near[1].interpolate(near[1].project(Point(xy)))
+            boards.append(dict(x=round(xy[0], 2), z=round(xy[1], 2), yaw=round(math.atan2(q.x - xy[0], q.y - xy[1]), 3)))
+    P = dict(poles=[dict(x=round(p['x'], 2), z=round(p['z'], 2), lamp=int(bool(p['lamp'])), dx=round(p['dx'], 3), dz=round(p['dz'], 3), **(dict(stork=1) if k_ in stork else {})) for k_, p in enumerate(poles)],
+             wires=sorted([list(map(int, w)) for w in wires]), signs=signs, pv=pv, shrines=shr, busStops=bus, boards=boards)
     return P
+
+
+def survey_fence_segments(B, R, S, E0, N0, T_FWD):
+    """round-2 fence segments (R0/R1/R16) -> (fence dicts, hedge dicts). Straight runs lat/lon -> local, gate gaps cut out, trimmed against footprints and road bodies."""
+    loc = lambda lat, lon: (lambda e, n: (e - E0, -(n - N0)))(*T_FWD.transform(lon, lat))
+    foot = unary_union([Polygon(b['footprint']).buffer(0.3) for b in B])
+    roadbody = unary_union([LineString([(p[0], p[2]) for p in r['pts']]).buffer(r['width'] / 2 + 0.1) for r in R if len(r['pts']) > 1])
+    block = unary_union([foot, roadbody])
+    fences, hedges = [], []
+    rls = [(LineString([(p[0], p[2]) for p in r['pts']]), r['width'] / 2) for r in R if len(r['pts']) > 1 and r['type'] != 'track']
+    def snap(a, b, want):
+        """survey coordinates are good to a few metres: a run that lands inside / too close to the road is pushed away from the centre line (towards its own side) to `want` m beyond the edge"""
+        mid = Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        rl, hw = min(rls, key=lambda t: t[0].distance(mid))
+        d = rl.distance(mid)
+        if d > hw + 8 or d >= hw + want - 0.2: return a, b
+        sp = rl.project(mid); q = rl.interpolate(sp); q2 = rl.interpolate(min(sp + 1, rl.length))
+        tx, tz = q2.x - q.x, q2.y - q.y; tl = math.hypot(tx, tz) or 1; nx, nz = -tz / tl, tx / tl
+        sd = 1 if (mid.x - q.x) * nx + (mid.y - q.y) * nz >= 0 else -1
+        k = hw + want - d
+        return (a[0] + nx * sd * k, a[1] + nz * sd * k), (b[0] + nx * sd * k, b[1] + nz * sd * k)
+    for sg in S.get('fence_segments', []):
+        a, b = loc(*sg['from']), loc(*sg['to'])
+        a, b = snap(a, b, 1.2 if sg['type'] == 'żywopłot' else FENCE_OFF); ln = LineString([a, b])
+        if ln.length < 0.5: continue
+        c = col(sg.get('color')) or [140, 140, 135]; h = float(sg.get('height_m') or 1.2)
+        if sg['type'] == 'żywopłot':
+            pc = ln.difference(block)
+            for g in ([pc] if pc.geom_type == 'LineString' else list(getattr(pc, 'geoms', []))):
+                if g.length >= 1: hedges.append(dict(kind='hedge', h=round(min(h, 6.0), 2), rgb=c, pts=[[round(x, 2), round(z, 2)] for x, z in g.coords]))
+            continue
+        ft = FENCE.get(sg['type'])
+        if not ft or ft == 'none': continue
+        cut = unary_union([block] + [Point(loc(*g_['at'])).buffer(max(float(g_.get('width_m') or 1.0), 1.0) / 2 + 0.2) for g_ in sg.get('gates', [])])
+        pc = ln.difference(cut)
+        bi_ = sg.get('belongs_to_i')
+        prior = [LineString(f['pts']).buffer(0.4) for f in fences if f['i'] != (bi_ if bi_ not in (None, REMIZA) else -1) or bi_ in (None, REMIZA)]
+        if prior: pc = pc.difference(unary_union(prior))
+        for g in ([pc] if pc.geom_type == 'LineString' else list(getattr(pc, 'geoms', []))):
+            if g.length >= 0.8:
+                fences.append(dict(i=sg.get('belongs_to_i') if sg.get('belongs_to_i') not in (None, REMIZA) else -1, type=ft, h=round(h, 2), rgb=c, src='r2',
+                                   pts=[[round(x, 2), round(z, 2)] for x, z in g.coords]))
+    for v in S.get('vegetation', []):
+        if v['type'] not in ('rząd tui', 'krzewy'): continue       # single trees / tree rows are already in trees.bin (lidar)
+        a, b = snap(*(loc(*v['from']), loc(*v['to'])), 1.2); ln = LineString([a, b])
+        pc = ln.difference(block)
+        for g in ([pc] if pc.geom_type == 'LineString' else list(getattr(pc, 'geoms', []))):
+            if g.length >= 1: hedges.append(dict(kind='thuja' if v['type'] == 'rząd tui' else 'shrub', h=round(min(float(v.get('height_m') or 2.0), 6.0), 2), rgb=None, pts=[[round(x, 2), round(z, 2)] for x, z in g.coords]))
+    return fences, hedges
 
 
 def apply(OUT, E0, N0):
     from common import T_FWD
     S = json.load(open(SURVEY))
     B = json.load(open(OUT / 'buildings.json')); R = json.load(open(OUT / 'roads.json')); O = json.load(open(OUT / 'objects.json'))
+    for s_ in S['buildings']:       # survey id 1001 = the house that is not in the BDOT/LoD2 data (appended by build_assets)
+        if s_['i'] == 1001:
+            s_['i'] = next((b['i'] for b in B if b['id'] == 'survey_1001'), -1)
     looks, lst, fpool, hft = build_looks(B, S)
     for b in B:
         b.pop('look', None)
@@ -431,6 +518,20 @@ def apply(OUT, E0, N0):
     nofence = sum(1 for s in S['buildings'] if s['visible'] and s['confidence'] != 'low' and s.get('use') not in FARM_USE and s.get('fence_front') and s['fence_front'].get('type') == 'brak')
     pieces = fence_lines(B, R, looks, fpool, dict(survey=S, n_nofence=nofence))
     fences = []; lens = collections.Counter(); cnt = collections.Counter()
+    r2f, hedges = survey_fence_segments(B, R, S, E0, N0, T_FWD)
+    r2zone = unary_union([LineString(f['pts']).buffer(2.5) for f in r2f]) if r2f else None
+    r2i = {f['i'] for f in r2f if f['i'] >= 0}
+    def _pieces():
+        for cd, ln in pieces:
+            if cd['i'] in r2i: continue                     # this building's fence is surveyed in round 2
+            if r2zone is not None:
+                ln = ln.difference(r2zone)
+                for g in ([ln] if ln.geom_type == 'LineString' else list(getattr(ln, 'geoms', []))):
+                    if g.length >= 1.5: yield cd, g
+            else: yield cd, ln
+    pieces = list(_pieces())
+    for f in r2f:
+        fences.append(f); lens[f['type']] += LineString(f['pts']).length; cnt[f['type']] += 1
     for cd, ln in pieces:
         f = cd['f']
         co = [[round(x, 2), round(z, 2)] for x, z in ln.coords]
@@ -438,13 +539,14 @@ def apply(OUT, E0, N0):
         lens[f['type']] += ln.length; cnt[f['type']] += 1
     json.dump(dict(fences=fences), open(OUT / 'fences.json', 'w'), ensure_ascii=False, separators=(',', ':'))
     P = build_props(B, R, O, S, E0, N0, T_FWD)
+    P['veg'] = hedges
     json.dump(P, open(OUT / 'props.json', 'w'), ensure_ascii=False, separators=(',', ':'))
     meta = json.load(open(OUT / 'meta.json')); meta['files']['fences'] = 'fences.json'; meta['files']['props'] = 'props.json'
     json.dump(meta, open(OUT / 'meta.json', 'w'), ensure_ascii=False, indent=1)
     stats = dict(looks=lst, fences=dict(count=dict(cnt), length_m={k: round(v, 1) for k, v in lens.items()}, buildings=len({cd['i'] for cd, _ in pieces}),
                                           surveyed=len({cd['i'] for cd, _ in pieces if cd['src'] == 's'})),
                  poles=len(P['poles']), lamps=sum(p['lamp'] for p in P['poles']), wires=len(P['wires']), signs=len(P['signs']), pv=len(P['pv']),
-                 shrines=len(P['shrines']), busStops=len(P['busStops']))
+                 shrines=len(P['shrines']), busStops=len(P['busStops']), boards=len(P['boards']), veg=collections.Counter(v['kind'] for v in hedges), storks=sum(1 for p in P['poles'] if p.get('stork')), r2_fences=len(r2f))
     return stats
 
 

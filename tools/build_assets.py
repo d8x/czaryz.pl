@@ -543,6 +543,14 @@ cpoly = orient(Polygon([sh(p) for p in CONSTR_ORTO]), 1.0)
 bid = len(binfo); pts = ring_sample_pts(cpoly, 1.0); cg = float(terr(pts[:, 0], pts[:, 1]).min())
 build_generated(bid, cpoly, cg, dict(model='flat', c=np.array(cpoly.centroid.coords[0]), a=np.array([1.0, 0]), b=np.array([0, 1.0]), hl=1, hw=1, top=cg + CONSTR_H, eave=cg + CONSTR_H, ridge=cg + CONSTR_H), None, with_roof=False, wall_top=cg + CONSTR_H)
 register(bid, 'construction', 'construction_1', cpoly, cg, CONSTR_H, CONSTR_H, [170, 170, 170])
+# survey-only house (not in LoD2/BDOT): single-storey, hipped anthracite roof, under construction in 2024. Outline digitised on the raw orto (orto frame, then shifted)
+S1001_C = (563021.8, 317479.9); S1001_A = np.array([0.82, -0.57]); S1001_A /= np.linalg.norm(S1001_A); S1001_B = np.array([-S1001_A[1], S1001_A[0]]); S1001_HL, S1001_HW = 6.7, 6.4
+c1001 = np.array([S1001_C[0] - OSHIFT_E, S1001_C[1] - OSHIFT_N])
+poly1001 = orient(Polygon([tuple(c1001 + p * S1001_A + q * S1001_B) for p, q in ((-S1001_HL, -S1001_HW), (S1001_HL, -S1001_HW), (S1001_HL, S1001_HW), (-S1001_HL, S1001_HW))]), 1.0)
+bid = len(binfo); pts = ring_sample_pts(poly1001, 1.0); g1001 = float(terr(pts[:, 0], pts[:, 1]).min())
+fit1001 = dict(model='hipped', c=c1001, a=S1001_A, b=S1001_B, hl=S1001_HL, hw=S1001_HW, eave=g1001 + 2.9, ridge=g1001 + 5.9, n=0, mse=None)
+build_generated(bid, poly1001, g1001, fit1001, srgb2lin(np.array([52.0, 55.0, 58.0])), rpoly=overhang_outline(poly1001, fit1001, unary_union(all_fp_for_exclusion)))
+register(bid, 'survey', 'survey_1001', poly1001, g1001, 2.9, 5.9, [52, 55, 58])
 log('buildings', len(binfo), 'fit models', dict(fit_models))
 
 # write GLB + json

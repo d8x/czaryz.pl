@@ -239,6 +239,57 @@ export function buildProps(p: Props, hm: Height, q: Quality): THREE.Group {
     const m = mat(q, { vertexColors: true, roughness: 0.7, metalness: 0.2 });
     for (const s of p.busStops) place(new THREE.Mesh(geo, m), s);
   }
+  // ---------------- notice board (wooden, small roof), stork nest on a pole
+  if (p.boards?.length) {
+    const sg = new Soup();
+    for (const x of [-0.7, 0.7]) sg.box(x, 1.0, 0, 0.05, 1.0, 0.05, 0x5a3f2a);
+    sg.box(0, 1.45, 0.02, 0.8, 0.45, 0.02, 0xc9b48a);        // board
+    sg.box(0, 1.45, 0.045, 0.7, 0.35, 0.005, 0xe9e2cf);      // paper
+    sg.box(0, 2.05, 0.1, 0.9, 0.04, 0.22, 0x4a3a30);         // roof
+    const geo = sg.geometry();
+    const m = mat(q, { vertexColors: true, roughness: 0.9 });
+    for (const s of p.boards) place(new THREE.Mesh(geo, m), s);
+  }
+  const storks = p.poles.filter((o) => o.stork);
+  if (storks.length) {
+    const sg = new Soup();
+    sg.box(0, 0.12, 0, 0.7, 0.12, 0.7, 0x6a5236); sg.box(0, 0.3, 0, 0.55, 0.06, 0.55, 0x7d6444);
+    sg.box(0, 0.5, 0, 0.12, 0.2, 0.08, 0xf2f0ea);          // bird: body
+    sg.box(0.1, 0.8, 0, 0.04, 0.12, 0.04, 0xf2f0ea); sg.box(0.18, 0.88, 0, 0.1, 0.02, 0.02, 0xd9472f);
+    const geo = sg.geometry();
+    const m = mat(q, { vertexColors: true, roughness: 0.95 });
+    for (const o of storks) { const n = new THREE.Mesh(geo, m); n.position.set(o.x, hm.at(o.x, o.z) + POLE_H, o.z); n.castShadow = shadow; group.add(n); }
+  }
+
+  // ---------------- surveyed roadside greenery: thuja rows, clipped hedges, shrub rows (instanced blobs along polylines)
+  if (p.veg?.length) {
+    const spec = { thuja: { step: 0.8, w: 0.55, col: [0.07, 0.2, 0.07] }, hedge: { step: 0.7, w: 0.6, col: [0.1, 0.24, 0.08] }, shrub: { step: 1.5, w: 0.9, col: [0.16, 0.28, 0.09] } } as const;
+    const items: { x: number; z: number; sx: number; sy: number; kind: keyof typeof spec; k: number }[] = [];
+    let k = 0;
+    for (const v of p.veg) {
+      const sp = spec[v.kind];
+      for (let i = 1; i < v.pts.length; i++) {
+        const [x0, z0] = v.pts[i - 1], [x1, z1] = v.pts[i]; const len = Math.hypot(x1 - x0, z1 - z0); const n = Math.max(1, Math.round(len / sp.step));
+        for (let j = 0; j <= n; j++) {
+          const t = j / n; if (!Number.isFinite(t)) continue;
+          items.push({ x: x0 + (x1 - x0) * t, z: z0 + (z1 - z0) * t, sx: sp.w * (v.kind === 'shrub' ? v.h * 0.35 : 1), sy: v.h, kind: v.kind, k: k++ });
+        }
+      }
+    }
+    const geo = new THREE.IcosahedronGeometry(1, 1); geo.translate(0, 0.5, 0);
+    const mesh = new THREE.InstancedMesh(geo, mat(q, { color: 0xffffff, roughness: 1 }), items.length);
+    const M = new THREE.Matrix4(), Qn = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color();
+    items.forEach((it, n) => {
+      const r = ((Math.imul(it.k, 2654435761) >>> 0) % 1000) / 1000;
+      const h = it.sy * (0.88 + 0.2 * r);
+      Qn.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r * 6.28);
+      P.set(it.x, hm.at(it.x, it.z) - 0.05, it.z);
+      S.set(it.sx, Number.isFinite(h) ? Math.min(h, 8) : 1, it.sx * (it.kind === 'hedge' ? 0.9 : 1));
+      M.compose(P, Qn, S); mesh.setMatrixAt(n, M);
+      const c = spec[it.kind].col; const v = 0.8 + 0.5 * r; C.setRGB(c[0] * v, c[1] * v, c[2] * v); mesh.setColorAt(n, C);
+    });
+    mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = shadow; mesh.frustumCulled = false; group.add(mesh);
+  }
   return group;
 }
-

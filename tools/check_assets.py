@@ -49,7 +49,8 @@ for b in bi:
             for v in o: yield from _strs(v)
     assert all(len(x) < 20 and _re.fullmatch(r'[a-z_]+', x) for x in _strs(L)), (b['i'], L)
 print('buildings with look', n_look, '(surveyed %d, sampled defaults %d) of %d' % (n_sv, n_look - n_sv, len(bi)))
-assert n_sv == 64 and sum(1 for b in bi if b['source'] != 'construction') == n_look
+assert n_sv + sum(1 for b in bi if b.get('look', {}).get('d') in (1, 2)) == n_look and sum(1 for b in bi if b['source'] != 'construction') == n_look, 'look coverage'
+assert any(b['id'] == 'survey_1001' for b in bi), 'survey house 1001 missing'
 fj = json.load(open(A / 'fences.json'))['fences']; pj = json.load(open(A / 'props.json'))
 assert 'fences' in meta['files'] and 'props' in meta['files']
 from shapely.geometry import Polygon as _P
@@ -59,7 +60,7 @@ tot = {}
 for f in fj:
     assert f['type'] in FENCE_T - {'none'} and rgb_ok(f['rgb']) and 0.5 <= f['h'] <= 2.0 and len(f['pts']) >= 2 and f['i'] != 11
     ln = SLine(f['pts']); tot[f['type']] = tot.get(f['type'], 0) + ln.length
-    assert not any(fp.intersects(ln) for fp in foots), ('fence crosses a footprint', f['i'])
+    assert not any(fp.intersects(ln) for fp in foots), ('fence crosses a footprint', f['i'], f['src'])
     assert not any(rl.buffer(hw - 0.05).intersects(ln) for rl, hw in asph), ('fence crosses a road', f['i'])
 # fences of different buildings must not overlap
 for k, f in enumerate(fj):
@@ -70,7 +71,8 @@ P_ = pj['poles']
 for p_ in P_:
     assert not any(fp.contains(__import__('shapely.geometry', fromlist=['Point']).Point(p_['x'], p_['z'])) for fp in foots), 'pole in a building'
 assert all(0 <= a < len(P_) and 0 <= b_ < len(P_) for a, b_ in pj['wires'])
-assert 3 <= len(pj['signs']) <= 6 and len(pj['pv']) == 2 and len(pj['shrines']) == 2 and len(pj['busStops']) == 2
+assert 3 <= len(pj['signs']) <= 6 and len(pj['pv']) == 2 and len(pj['shrines']) == 2 and len(pj['busStops']) == 2 and len(pj['boards']) == 1
+for v in pj['veg']: assert v['kind'] in ('hedge', 'thuja', 'shrub') and len(v['pts']) >= 2 and 0.5 <= v['h'] <= 6.0
 print('poles', len(P_), 'lamps', sum(p_['lamp'] for p_ in P_), 'wires', len(pj['wires']), 'signs', len(pj['signs']), 'pv', len(pj['pv']))
 tx = t['textures']; W_ = (t['cols'] - 1) * t['cell']; H_ = (t['rows'] - 1) * t['cell']
 low = Image.open(A / tx['low']); assert max(low.size) <= 2048, low.size
@@ -117,7 +119,7 @@ def topdown(ax, xl, zl, tree_step):
     ax.imshow(ortho, extent=(t['x0'], x1, z1, t['z0']), interpolation='bilinear')
     for r in roads:
         p = np.array(r['pts']); ax.plot(p[:, 0], p[:, 2], color='#ffd400', lw=max(r['width'] / 4, .6), alpha=.8)
-    col = {'lod2': '#ff3030', 'osm_lidar': '#20e0ff', 'lidar': '#ff00ff', 'construction': '#ffffff'}
+    col = {'lod2': '#ff3030', 'osm_lidar': '#20e0ff', 'lidar': '#ff00ff', 'construction': '#ffffff', 'survey': '#ffa000'}
     for b in bi: ax.add_patch(MPoly(np.array(b['footprint']), closed=True, fill=False, ec=col[b['source']], lw=1.0))
     s = trees[::tree_step]; ax.scatter(s[:, 0], s[:, 2], s=s[:, 4] ** 2 * .6, c=np.where(s[:, 5] == 1, '#0090ff', '#00ff40'), alpha=.5, lw=0)
     ax.set_xlim(*xl); ax.set_ylim(zl[1], zl[0]); ax.set_aspect('equal')

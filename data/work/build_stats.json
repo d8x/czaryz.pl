@@ -61,7 +61,7 @@
  "bdot": {
   "buildings": {
    "farm": 106,
-   "house": 78,
+   "house": 79,
    "shop": 1,
    "fire_station": 1,
    "unmatched": 19,
@@ -95,6 +95,55 @@
    }
   }
  },
+ "survey": {
+  "looks": {
+   "surveyed": {
+    "high": 37,
+    "medium": 28,
+    "low": 128
+   },
+   "roof_only_wall_sampled": 113,
+   "defaults": 15,
+   "pool": {
+    "house": 50,
+    "farm": 29
+   }
+  },
+  "fences": {
+   "count": {
+    "wood": 14,
+    "concrete_openwork": 24,
+    "metal_pickets": 11,
+    "mesh": 23,
+    "metal_panel": 35,
+    "brick": 8
+   },
+   "length_m": {
+    "wood": 191.2,
+    "concrete_openwork": 431.6,
+    "metal_pickets": 77.8,
+    "mesh": 335.3,
+    "metal_panel": 334.3,
+    "brick": 61.6
+   },
+   "buildings": 42,
+   "surveyed": 21
+  },
+  "poles": 71,
+  "lamps": 23,
+  "wires": 68,
+  "signs": 4,
+  "pv": 2,
+  "shrines": 2,
+  "busStops": 2,
+  "boards": 1,
+  "veg": {
+   "shrub": 4,
+   "thuja": 1
+  },
+  "storks": 1,
+  "r2_fences": 46
+ },
  "lod2_roof_max_minus_lidar_p98": {
   "median": -0.2,
   "p10": -3.06,
@@ -117,15 +166,16 @@
   "shifted_gross": 0
  },
  "buildings": {
-  "total": 207,
+  "total": 208,
   "by_source": {
    "lod2": 163,
    "osm_lidar": 39,
    "lidar": 4,
-   "construction": 1
+   "construction": 1,
+   "survey": 1
   },
-  "wall_tris": 2697,
-  "roof_tris": 1529,
+  "wall_tris": 2705,
+  "roof_tris": 1543,
   "roof_models_lidar": {
    "gable": 14,
    "hipped": 1,
@@ -210,20 +260,22 @@
   "cand287"
  ],
  "files": {
-  "buildings.glb": 367692,
-  "buildings.json": 77256,
-  "meta.json": 1088,
+  "buildings.glb": 369652,
+  "buildings.json": 109686,
+  "fences.json": 15196,
+  "meta.json": 1140,
   "objects.json": 3649,
   "places.json": 3041,
+  "props.json": 5628,
   "roads.json": 36861,
   "terrain_h.f32": 1641600,
-  "terrain_ortho.jpg": 3008076,
-  "terrain_ortho_2048.jpg": 728292,
+  "terrain_ortho.jpg": 3008080,
+  "terrain_ortho_2048.jpg": 728263,
   "terrain_ortho_r0c0.jpg": 1389349,
   "terrain_ortho_r0c1.jpg": 1291891,
   "terrain_ortho_r1c0.jpg": 1308074,
-  "terrain_ortho_r1c1.jpg": 1318252,
+  "terrain_ortho_r1c1.jpg": 1318247,
   "trees.bin": 210192
  },
- "total_bytes": 11385313
+ "total_bytes": 11440549
 }
