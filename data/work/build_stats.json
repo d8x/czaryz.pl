@@ -58,6 +58,43 @@
   },
   "m_per_px": 0.25
  },
+ "bdot": {
+  "buildings": {
+   "farm": 106,
+   "house": 78,
+   "shop": 1,
+   "fire_station": 1,
+   "unmatched": 19,
+   "holiday_house": 1,
+   "greenhouse": 1
+  },
+  "roads": {
+   "asphalt": 6,
+   "dirt": 11,
+   "None": 1
+  },
+  "objects": {
+   "shrines": 2,
+   "busStops": 2,
+   "transformers": 1,
+   "powerLines": 1,
+   "water": 4,
+   "park": 1,
+   "streams": 2
+  },
+  "spawn_info": {
+   "remiza": 11,
+   "dist_to_footprint": 18.8,
+   "dist_to_centroid": 33.9,
+   "remiza_bearing_vs_view_deg": 39.6,
+   "nearest_building_m": 18.8,
+   "landmark": {
+    "name": "Remiza OSP / \u015awietlica Czary\u017c",
+    "x": 79.8,
+    "z": 18.4
+   }
+  }
+ },
  "lod2_roof_max_minus_lidar_p98": {
   "median": -0.2,
   "p10": -3.06,
@@ -98,9 +135,9 @@
   "labelled": 192
  },
  "spawn": {
-  "x": -8.49,
-  "z": 20.68,
-  "yaw": 1.2335
+  "x": 59.84,
+  "z": -9.02,
+  "yaw": -1.8216
  },
  "overhangs": {
   "lod2_extended": 50,
@@ -174,10 +211,11 @@
  ],
  "files": {
   "buildings.glb": 367692,
-  "buildings.json": 51318,
-  "meta.json": 940,
+  "buildings.json": 77256,
+  "meta.json": 1088,
+  "objects.json": 3649,
   "places.json": 3041,
-  "roads.json": 35482,
+  "roads.json": 36861,
   "terrain_h.f32": 1641600,
   "terrain_ortho.jpg": 3008076,
   "terrain_ortho_2048.jpg": 728292,
@@ -187,5 +225,5 @@
   "terrain_ortho_r1c1.jpg": 1318252,
   "trees.bin": 210192
  },
- "total_bytes": 11354199
+ "total_bytes": 11385313
 }

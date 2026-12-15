@@ -655,6 +655,16 @@ meta = dict(origin=dict(E0=E0, N0=N0, H0=H0, crs='EPSG:2180'),
             generated=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
 json.dump(meta, open(OUT / 'meta.json', 'w'), ensure_ascii=False, indent=1)
 
+# ============================================================ v3: BDOT10k enrichment (building function/floors, road surface, spawn at the remiza, objects.json)
+import bdot_enrich
+bd_stats, binfo_v3, roads_v3 = bdot_enrich.apply(OUT, E0, N0, H0, TERR_BOX)
+spawn, sp_info = bdot_enrich.spawn_at_remiza(binfo_v3, roads_v3, OUT / 'trees.bin', meta)
+meta['spawn'] = spawn; meta['landmarks'] = [sp_info['landmark']]; meta['files']['objects'] = 'objects.json'
+meta['attribution'] += ', BDOT10k (GUGiK)'
+json.dump(meta, open(OUT / 'meta.json', 'w'), ensure_ascii=False, indent=1)
+STATS['bdot'] = dict(bd_stats, spawn_info=sp_info)
+log('bdot', STATS['bdot'])
+
 # ============================================================ stats
 o = np.array([[a[1], a[2], a[3]] for a in offs])
 STATS['lod2_roof_max_minus_lidar_p98'] = dict(median=round(float(np.median(roof_vs_lidar)), 2), p10=round(float(np.percentile(roof_vs_lidar, 10)), 2), p90=round(float(np.percentile(roof_vs_lidar, 90)), 2))
