@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Road } from './assets';
 import type { Heightmap } from './terrain';
+import type { Quality } from './quality';
 
 function noiseTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -26,7 +27,7 @@ const COLORS: Record<string, THREE.Color> = {
   path: new THREE.Color(0x9a8260),
 };
 
-export function buildRoads(roads: Road[], hm: Heightmap): THREE.Mesh {
+export function buildRoads(roads: Road[], hm: Heightmap, q: Quality): THREE.Mesh {
   const pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [], cross: number[] = [], dirt: number[] = [];
   for (const r of roads) {
     const pts = r.pts;
@@ -77,25 +78,56 @@ export function buildRoads(roads: Road[], hm: Heightmap): THREE.Mesh {
   });
   mat.transparent = true;
   mat.depthWrite = false;
+  const detail = q.level !== 'low';
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aCross; attribute float aDirt; varying float vCross; varying float vDirt;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCross = aCross; vDirt = aDirt;');
+      .replace('#include <common>', '#include <common>\nattribute float aCross; attribute float aDirt; varying float vCross; varying float vDirt; varying vec3 vRW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCross = aCross; vDirt = aDirt; vRW = transformed;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vCross; varying float vDirt;')
+      .replace('#include <common>', `#include <common>
+varying float vCross; varying float vDirt; varying vec3 vRW;
+float rh(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+float rn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(rh(i),rh(i+vec2(1,0)),f.x), mix(rh(i+vec2(0,1)),rh(i+vec2(1,1)),f.x), f.y); }
+// thin meandering crack lines: zero-crossings of low-frequency noise, masked into sparse regions
+float cracks(vec2 p){
+  float a = abs(rn(p*1.7) - 0.5), b = abs(rn(p*3.3 + 9.0) - 0.5);
+  float line = 1.0 - smoothstep(0.0, 0.009, min(a, b*1.2));
+  float region = smoothstep(0.7, 0.9, rn(p*0.23 + 3.0));
+  return line * region;
+}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       {
         float c = abs(vCross);
         float edge = smoothstep(0.65, 0.97, c);
         diffuseColor.a *= 1.0 - smoothstep(0.86, 1.0, c);        // blend into the ortho
+        vec2 wp = vRW.xz;
+        float dd = length(vRW - cameraPosition);
+        float near = 1.0 - smoothstep(15.0, 70.0, dd);
         if (vDirt > 0.5) {
           float rut = smoothstep(0.17, 0.0, abs(c - 0.42));        // two wheel ruts
           float mid = smoothstep(0.3, 0.0, c);                     // grassy centre strip
-          diffuseColor.rgb *= 1.0 - 0.38*rut;
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.75,0.95,0.55), 0.45*mid*(1.0-rut));
+          float soil = rn(wp*3.0)*0.5 + rn(wp*13.0)*0.3 + rn(wp*41.0)*0.2;
+          diffuseColor.rgb *= (0.8 + 0.4*soil) * (1.0 - 0.38*rut);
+          vec3 grassC = diffuseColor.rgb*vec3(0.70,1.0,0.50);
+          float grassy = mid * (1.0-rut) * (0.55 + 0.45*rn(wp*7.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, grassC, 0.6*grassy);
+          // stones in the ruts
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30,0.27,0.23), step(0.86, rn(wp*60.0)) * rut * 0.5 * near);
           diffuseColor.rgb *= 1.0 - 0.1*edge;
         } else {
-          diffuseColor.rgb *= 1.0 - 0.22*edge + 0.06*smoothstep(0.08, 0.0, abs(c - 0.0)); // darker verge, faint centre wear
+          float g = rn(wp*14.0)*0.5 + rn(wp*55.0)*0.5;               // aggregate grain
+          float pch = rn(floor(wp*0.45)*0.37 + 11.0);
+          float isPatch = step(0.84, pch);                           // darker re-surfaced patches with sharp edges
+          vec2 pf = fract(wp*0.45);
+          float patchEdge = isPatch * (1.0 - smoothstep(0.0, 0.03, min(min(pf.x, 1.0-pf.x), min(pf.y, 1.0-pf.y))));
+          float wear = 0.06*smoothstep(0.08, 0.0, c) + 0.1*(rn(vec2(wp.x*0.07, wp.y*0.07)) - 0.5);
+          float k = (0.86 + 0.28*g) * (1.0 - 0.22*edge + wear);
+          k *= mix(1.0, 0.72, isPatch) * (1.0 - 0.25*patchEdge);
+          ${detail ? 'k *= 1.0 - 0.38 * cracks(wp) * near;' : ''}
+          // crumbling edge + gravel shoulder
+          float crumb = smoothstep(0.78, 0.9, c) * (0.5 + 0.5*rn(wp*9.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb * k, vec3(0.34,0.31,0.27) * (0.8+0.4*g), crumb*0.55);
         }
       }`);
   };

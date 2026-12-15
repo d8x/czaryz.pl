@@ -8,6 +8,8 @@ import { Collision } from './collision';
 import { buildEnv } from './env';
 import { Player } from './player';
 import { Minimap } from './minimap';
+import { detectQuality } from './quality';
+import { createGfx } from './graphics';
 
 const q = new URLSearchParams(location.search);
 const assetsDir = /^[\w.-]+$/.test(q.get('assets') ?? '') ? q.get('assets')! : 'assets';
@@ -42,12 +44,15 @@ async function main() {
   const hm = new Heightmap(assets);
   let minY = Infinity;
   for (let i = 0; i < assets.heights.length; i++) if (assets.heights[i] < minY) minY = assets.heights[i];
-  const env = buildEnv(scene, minY);
-  scene.add(buildTerrain(assets, renderer));
-  scene.add(buildRoads(assets.roads, hm));
-  const b = await buildBuildings(assets.glb, assets.buildings);
+  const quality = detectQuality(q);
+  const env = buildEnv(scene, minY, quality);
+  const terrain = buildTerrain(assets, renderer, quality);
+  scene.add(terrain);
+  scene.add(buildRoads(assets.roads, hm, quality));
+  const b = await buildBuildings(assets.glb, assets.buildings, quality);
   scene.add(b.group);
-  scene.add(buildTrees(assets.trees));
+  scene.add(buildTrees(assets.trees, meta, quality));
+  await terrain.userData.ready;
 
   (window as unknown as Record<string, unknown>).__g = { scene, camera, renderer };
   const collision = new Collision(assets.buildings);
@@ -55,6 +60,7 @@ async function main() {
   player.place(num('x') ?? meta.spawn.x, num('z') ?? meta.spawn.z, num('yaw') ?? meta.spawn.yaw, num('pitch') ?? 0);
   if (q.get('fast') === '1') player.fast = true;
   const minimap = new Minimap(assets);
+  const gfx = createGfx(scene, renderer, camera, assets, quality);
 
   const stats = $('stats');
   let statsOn = q.get('stats') === '1';
@@ -98,7 +104,8 @@ async function main() {
     const locked = document.pointerLockElement === canvas;
     player.update(dt, locked || autostart);
     env.update(camera.position);
-    renderer.render(scene, camera);
+    gfx.update(dt, camera.position);
+    gfx.render();
     minimap.update(dt, player.pos.x, player.pos.z, player.yaw);
     frames++; tAcc += dt;
     if (tAcc >= 0.5) {

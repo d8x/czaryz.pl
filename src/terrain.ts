@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Assets } from './assets';
+import type { Quality } from './quality';
 
 const DETAIL_GLSL = /* glsl */`
 float th21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
@@ -7,24 +8,71 @@ float tn(vec2 p){
   vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(th21(i), th21(i+vec2(1,0)), f.x), mix(th21(i+vec2(0,1)), th21(i+vec2(1,1)), f.x), f.y);
 }
+float relief(vec2 p){ return tn(p*2.7)*0.6 + tn(p*9.0)*0.3 + tn(p*31.0)*0.2; }
 `;
-// Procedural close-up detail, faded in between ~60 m and ~10 m from the camera; the ortho stays the base colour.
+// Sampling of the orthophoto: one image, or 2x2 tiles (explicit-gradient lookups so mip levels match across the seams).
+const SAMPLE_GLSL = /* glsl */`
+varying vec2 vTUv;
+#ifdef TILES
+uniform sampler2D tTile0; uniform sampler2D tTile1; uniform sampler2D tTile2; uniform sampler2D tTile3;
+vec4 orthoSample(vec2 uv){
+  vec2 g = vec2(uv.x * 2.0, (1.0 - uv.y) * 2.0);
+  vec2 gc = clamp(g, 0.0, 1.9999);
+  vec2 id = floor(gc);
+  // tiny inset so the bilinear footprint never reads outside the tile
+  vec2 l = vec2(fract(gc.x), 1.0 - fract(gc.y));
+  vec2 hts = 0.5 / vec2(textureSize(tTile0, 0));   // tiles don't overlap: keep the bilinear footprint inside each tile (half texel)
+  l = clamp(l, hts, 1.0 - hts);
+  vec2 dx = dFdx(vec2(g.x, -g.y)), dy = dFdy(vec2(g.x, -g.y));
+  if (id.y < 0.5) return id.x < 0.5 ? textureGrad(tTile0, l, dx, dy) : textureGrad(tTile1, l, dx, dy);
+  return id.x < 0.5 ? textureGrad(tTile2, l, dx, dy) : textureGrad(tTile3, l, dx, dy);
+}
+#else
+uniform sampler2D tOrtho;
+vec4 orthoSample(vec2 uv){ return texture2D(tOrtho, uv); }
+#endif
+`;
+// Colour grade + procedural close-up detail, faded in between ~60 m and ~10 m from the camera; the ortho stays the base colour.
 const DETAIL_MAIN = /* glsl */`
 {
+  vec3 b = diffuseColor.rgb;
+  // global grade: a little more saturation, greens richer and less grey
+  float lum = dot(b, vec3(0.2126, 0.7152, 0.0722));
+  float green = smoothstep(0.0, 0.04, b.g - max(b.r, b.b) * 1.03);
+  float blueCast = clamp((b.b - max(b.r, b.g) * 0.98) / (lum + 0.02) * 3.0, 0.0, 1.0);  // baked ortho shadows are bluish
+  b = mix(b, vec3(lum) * vec3(1.1, 1.04, 0.84), blueCast * 0.55);
+  b *= 1.0 + 0.5 * (1.0 - smoothstep(0.0, 0.1, lum));           // lift the darkest baked shadows
+  b = mix(vec3(lum), b, 1.16);
+  b = mix(b, b * vec3(0.84, 1.14, 0.70), green * 0.55);
+  b = mix(b, b * vec3(1.06, 1.0, 0.9), (1.0 - green) * 0.25);   // soil / paths slightly warmer
+  diffuseColor.rgb = b;
   float d = length(vWP - cameraPosition);
   float fade = 1.0 - smoothstep(10.0, 60.0, d);
   if (fade > 0.001) {
     vec2 p = vWP.xz;
-    vec3 b = diffuseColor.rgb;
-    float green = smoothstep(0.0, 0.03, b.g - max(b.r, b.b) * 1.05);
     float coarse = tn(p*0.9)*0.5 + tn(p*3.1)*0.3 + tn(p*9.0)*0.2;            // 0.3-1 m patches
     float fineFade = 1.0 - smoothstep(4.0, 28.0, d);
     float blades = tn(vec2(p.x*70.0, p.y*22.0)) * 0.55 + tn(vec2(p.x*23.0, p.y*80.0)) * 0.45; // streaky grass
+    float clover = tn(p*5.0 + 17.0);
     float grit = tn(p*45.0)*0.5 + tn(p*120.0)*0.5;                          // gravel / soil grain
     float fine = mix(grit, blades, green);
-    float k = (0.72 + 0.56*coarse) * mix(1.0, 0.65 + 0.7*fine, fineFade);
-    vec3 tint = mix(vec3(1.0), vec3(0.93, 1.06, 0.86), green * (coarse - 0.5));
+    float k = (0.74 + 0.52*coarse) * mix(1.0, 0.62 + 0.76*fine, fineFade);
+    vec3 tint = mix(vec3(1.0), vec3(0.90, 1.10, 0.78), green * (coarse - 0.35));
+    tint = mix(tint, tint * vec3(1.12, 1.06, 0.82), green * smoothstep(0.62, 0.9, clover) * 0.7);  // dry / yellow patches
+    tint = mix(tint, vec3(1.08, 0.97, 0.84), (1.0 - green) * (coarse - 0.4));                       // soil variation
     diffuseColor.rgb = mix(b, b * k * tint, fade);
+  }
+}
+`;
+const NORMAL_MAIN = /* glsl */`
+{
+  float dn = length(vWP - cameraPosition);
+  float fn = 1.0 - smoothstep(6.0, 40.0, dn);
+  if (fn > 0.001) {
+    vec2 p = vWP.xz; float e = 0.1;
+    float h0 = relief(p), hx = relief(p + vec2(e, 0.0)), hz = relief(p + vec2(0.0, e));
+    vec3 gr = vec3(h0 - hx, 0.0, h0 - hz) / e * 0.075 * fn;
+    normal = normalize(normal + (viewMatrix * vec4(gr, 0.0)).xyz);
   }
 }
 `;
@@ -44,7 +92,7 @@ export class Heightmap {
   }
 }
 
-export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer): THREE.Mesh {
+export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Quality): THREE.Mesh {
   const { cols, rows, cell, x0, z0 } = a.meta.terrain;
   const W = (cols - 1) * cell, Hh = (rows - 1) * cell;
   const n = cols * rows;
@@ -77,24 +125,63 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer): THREE.Me
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + W / 2, 0, z0 + Hh / 2), Math.hypot(W, Hh));
-  const tex = new THREE.Texture(a.ortho);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.needsUpdate = true;
-  const mat = new THREE.MeshLambertMaterial({ map: tex });
-  mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = transformed;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\n' + DETAIL_GLSL)
-      .replace('#include <map_fragment>', '#include <map_fragment>\n' + DETAIL_MAIN);
+  const meta = a.meta.terrain as Assets['meta']['terrain'] & { textures?: { low?: string; high?: { cols: number; rows: number; files: string[] } } };
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const mkTex = (img: TexImageSource) => {
+    const t = new THREE.Texture(img);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = maxAniso;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    t.needsUpdate = true;
+    return t;
   };
-  mat.customProgramCacheKey = () => 'terrain-detail';
+  const dummy = new THREE.DataTexture(new Uint8Array([90, 110, 70, 255]), 1, 1);
+  dummy.colorSpace = THREE.SRGBColorSpace; dummy.needsUpdate = true;
+  const uniforms: Record<string, { value: THREE.Texture }> = {
+    tOrtho: { value: mkTex(a.ortho) },
+    tTile0: { value: dummy }, tTile1: { value: dummy }, tTile2: { value: dummy }, tTile3: { value: dummy },
+  };
+  const mat = new THREE.MeshLambertMaterial();
+  mat.defines = {};
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec2 vTUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = transformed; vTUv = uv;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\n' + DETAIL_GLSL + SAMPLE_GLSL)
+      .replace('#include <map_fragment>', 'diffuseColor *= orthoSample(vTUv);\n' + DETAIL_MAIN)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + NORMAL_MAIN);
+  };
+  mat.customProgramCacheKey = () => 'terrain-detail' + (mat.defines?.TILES !== undefined ? '-tiles' : '');
   const m = new THREE.Mesh(g, mat);
   m.receiveShadow = true;
   m.frustumCulled = false;
+
+  // Optional v2 texture variants (meta.terrain.textures). Loaded here so assets.ts stays untouched.
+  const loadImg = (file: string) => fetch(a.base + file).then((r) => {
+    if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
+    return r.blob();
+  }).then((b) => createImageBitmap(b, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+  const t = meta.textures;
+  let ready: Promise<void> = Promise.resolve();
+  if (t) {
+    if (q.terrainTexture === 'high' && t.high && t.high.cols === 2 && t.high.rows === 2 && t.high.files.length === 4) {
+      ready = Promise.all(t.high.files.map(loadImg)).then((imgs) => {
+        imgs.forEach((im, i) => { uniforms['tTile' + i].value = mkTex(im); });
+        uniforms.tOrtho.value.dispose();
+        mat.defines = { TILES: '' };
+        mat.needsUpdate = true;
+      }).catch((e) => console.warn('terrain tiles failed, keeping the single ortho:', e));
+    } else if (q.terrainTexture === 'low' && t.low) {
+      ready = loadImg(t.low).then((im) => {
+        uniforms.tOrtho.value.dispose();
+        uniforms.tOrtho.value = mkTex(im);
+      }).catch((e) => console.warn('low terrain texture failed, keeping the single ortho:', e));
+    }
+  }
+  m.userData.ready = ready;
   return m;
 }
