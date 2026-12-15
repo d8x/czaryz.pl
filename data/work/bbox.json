@@ -1,0 +1,261 @@
+{
+ "rule": "single-linkage clustering of all OSM+LoD2 building footprints with gap <= 80 m; keep clusters where majority of addr:housenumber points (assigned to nearest building) have addr:place=Czaryż; bbox = bounds of kept clusters + 200 m margin, rounded outward to whole metres",
+ "bbox_2180": {
+  "minx": 562008,
+  "miny": 317153,
+  "maxx": 563374,
+  "maxy": 318350
+ },
+ "bbox_wgs84": {
+  "min_lon": 19.878645129026427,
+  "min_lat": 50.71789748647332,
+  "max_lon": 19.898204478011298,
+  "max_lat": 50.72881144661737
+ },
+ "center_2180": [
+  562691.0,
+  317751.5
+ ],
+ "center_wgs84": [
+  19.888423699633414,
+  50.723354856660436
+ ],
+ "built_up_centroid_2180": [
+  562709.1,
+  317600.6
+ ],
+ "built_up_centroid_wgs84": [
+  19.88865421921737,
+  50.72199523145713
+ ],
+ "brief_center_wgs84": [
+  50.72145,
+  19.89049
+ ],
+ "brief_center_2180": [
+  562839.4,
+  317541.5
+ ],
+ "kept_clusters": [
+  {
+   "id": 3,
+   "addr": {
+    "Czaryż": 64
+   },
+   "n_footprints": 369,
+   "n_osm": 208,
+   "n_lod2": 161,
+   "bounds": [
+    562224.7,
+    317353.7,
+    563174.0,
+    317931.5
+   ]
+  },
+  {
+   "id": 6,
+   "addr": {
+    "Czaryż": 4
+   },
+   "n_footprints": 8,
+   "n_osm": 6,
+   "n_lod2": 2,
+   "bounds": [
+    562208.1,
+    318044.7,
+    562396.3,
+    318149.6
+   ]
+  }
+ ],
+ "core_only_bbox_2180": {
+  "minx": 562024,
+  "miny": 317153,
+  "maxx": 563374,
+  "maxy": 318132
+ },
+ "other_clusters": [
+  {
+   "id": 1,
+   "addr": {
+    "Wola Czaryska": 37
+   },
+   "n_footprints": 207,
+   "n_osm": 118,
+   "n_lod2": 89,
+   "bounds": [
+    561418.7,
+    316103.9,
+    562498.9,
+    316610.5
+   ],
+   "gap_to_czaryz_core_m": 857
+  },
+  {
+   "id": 4,
+   "addr": {
+    "Wola Czaryska": 7
+   },
+   "n_footprints": 57,
+   "n_osm": 27,
+   "n_lod2": 30,
+   "bounds": [
+    562026.8,
+    315543.8,
+    562147.5,
+    316083.0
+   ],
+   "gap_to_czaryz_core_m": 1406
+  },
+  {
+   "id": 5,
+   "addr": {
+    "Wola Czaryska": 3
+   },
+   "n_footprints": 15,
+   "n_osm": 9,
+   "n_lod2": 6,
+   "bounds": [
+    561270.7,
+    316091.7,
+    561335.5,
+    316192.1
+   ],
+   "gap_to_czaryz_core_m": 1615
+  },
+  {
+   "id": 7,
+   "addr": {
+    "Wola Czaryska": 3
+   },
+   "n_footprints": 27,
+   "n_osm": 10,
+   "n_lod2": 17,
+   "bounds": [
+    561138.5,
+    316443.1,
+    561436.6,
+    316551.5
+   ],
+   "gap_to_czaryz_core_m": 1295
+  },
+  {
+   "id": 0,
+   "addr": {
+    "Bieganów": 103
+   },
+   "n_footprints": 555,
+   "n_osm": 299,
+   "n_lod2": 256,
+   "bounds": [
+    562584.2,
+    316181.8,
+    564391.5,
+    316517.9
+   ],
+   "gap_to_czaryz_core_m": 880
+  },
+  {
+   "id": 2,
+   "addr": {
+    "Bieganów": 2
+   },
+   "n_footprints": 10,
+   "n_osm": 6,
+   "n_lod2": 4,
+   "bounds": [
+    564219.3,
+    316044.7,
+    564334.5,
+    316150.4
+   ],
+   "gap_to_czaryz_core_m": 1665
+  }
+ ],
+ "places_2180": {
+  "Czaryż (OSM place node)": [
+   562839.4,
+   317541.5
+  ],
+  "Wola Czaryska": [
+   561208.8,
+   316054.6
+  ],
+  "Bieganów": [
+   563906.5,
+   316329.3
+  ],
+  "Pod Lasem": [
+   562230.4,
+   318126.8
+  ],
+  "Górka": [
+   562096.1,
+   315823.8
+  ]
+ },
+ "places_vs_clusters": {
+  "Czaryż (OSM place node)": {
+   "nearest_footprint_m": 10,
+   "cluster_addr": {
+    "Czaryż": 64
+   },
+   "in_czaryz_cluster": true
+  },
+  "Wola Czaryska": {
+   "nearest_footprint_m": 75,
+   "cluster_addr": {
+    "Wola Czaryska": 3
+   },
+   "in_czaryz_cluster": false
+  },
+  "Bieganów": {
+   "nearest_footprint_m": 19,
+   "cluster_addr": {
+    "Bieganów": 103
+   },
+   "in_czaryz_cluster": false
+  },
+  "Pod Lasem": {
+   "nearest_footprint_m": 11,
+   "cluster_addr": {
+    "Czaryż": 4
+   },
+   "in_czaryz_cluster": true
+  },
+  "Górka": {
+   "nearest_footprint_m": 13,
+   "cluster_addr": {
+    "Wola Czaryska": 7
+   },
+   "in_czaryz_cluster": false
+  }
+ },
+ "osm_relations": [
+  {
+   "id": 14321616,
+   "tags": {
+    "landuse": "forest",
+    "type": "multipolygon"
+   },
+   "n_members": 18
+  },
+  {
+   "id": 14354124,
+   "tags": {
+    "landuse": "forest",
+    "type": "multipolygon"
+   },
+   "n_members": 194
+  },
+  {
+   "id": 14354226,
+   "tags": {
+    "landuse": "forest",
+    "operator": "PGL LP",
+    "type": "multipolygon"
+   },
+   "n_members": 24
+  }
+ ]
+}

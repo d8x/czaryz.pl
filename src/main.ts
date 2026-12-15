@@ -1,0 +1,127 @@
+import * as THREE from 'three';
+import { loadAssets, type Assets } from './assets';
+import { Heightmap, buildTerrain } from './terrain';
+import { buildBuildings } from './buildings';
+import { buildRoads } from './roads';
+import { buildTrees } from './trees';
+import { Collision } from './collision';
+import { buildEnv } from './env';
+import { Player } from './player';
+import { Minimap } from './minimap';
+
+const q = new URLSearchParams(location.search);
+const assetsDir = /^[\w.-]+$/.test(q.get('assets') ?? '') ? q.get('assets')! : 'assets';
+const autostart = q.get('autostart') === '1';
+const num = (k: string) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
+
+const $ = (id: string) => document.getElementById(id)!;
+const canvas = $('view') as HTMLCanvasElement;
+const startEl = $('start'), pauseEl = $('pause'), btn = $('startbtn') as HTMLButtonElement;
+
+function setProgress(f: number, label: string) {
+  $('barfill').style.width = Math.round(f * 100) + '%';
+  $('loadtxt').textContent = `Wczytywanie: ${label} (${Math.round(f * 100)}%)`;
+}
+
+async function main() {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  renderer.setSize(innerWidth, innerHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.55;
+  renderer.shadowMap.enabled = q.get('shadows') !== '0';
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+
+  const assets: Assets = await loadAssets(assetsDir, setProgress);
+  const { meta } = assets;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 3000);
+  scene.add(camera);
+
+  const hm = new Heightmap(assets);
+  let minY = Infinity;
+  for (let i = 0; i < assets.heights.length; i++) if (assets.heights[i] < minY) minY = assets.heights[i];
+  const env = buildEnv(scene, minY);
+  scene.add(buildTerrain(assets, renderer));
+  scene.add(buildRoads(assets.roads, hm));
+  const b = await buildBuildings(assets.glb, assets.buildings);
+  scene.add(b.group);
+  scene.add(buildTrees(assets.trees));
+
+  (window as unknown as Record<string, unknown>).__g = { scene, camera, renderer };
+  const collision = new Collision(assets.buildings);
+  const player = new Player(camera, hm, collision, meta.bounds);
+  player.place(num('x') ?? meta.spawn.x, num('z') ?? meta.spawn.z, num('yaw') ?? meta.spawn.yaw, num('pitch') ?? 0);
+  if (q.get('fast') === '1') player.fast = true;
+  const minimap = new Minimap(assets);
+
+  const stats = $('stats');
+  let statsOn = q.get('stats') === '1';
+  stats.style.display = statsOn ? 'block' : 'none';
+
+  addEventListener('resize', () => {
+    renderer.setSize(innerWidth, innerHeight, false);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  });
+
+  let running = false;
+  const enter = () => {
+    running = true;
+    startEl.classList.add('hidden'); pauseEl.classList.add('hidden');
+    $('cross').style.display = 'block';
+    minimap.show(true);
+  };
+  const requestLock = () => { canvas.requestPointerLock()?.catch?.(() => {}); };
+  btn.onclick = requestLock;
+  pauseEl.onclick = requestLock;
+  document.addEventListener('pointerlockchange', () => {
+    if (document.pointerLockElement === canvas) enter();
+    else if (running) { pauseEl.classList.remove('hidden'); $('cross').style.display = 'none'; }
+  });
+  document.addEventListener('mousemove', (e) => { if (document.pointerLockElement === canvas) player.look(e.movementX, e.movementY); });
+  addEventListener('keydown', (e) => {
+    if (e.code === 'KeyM' && running) minimap.toggleBig();
+    if (e.code === 'F3') { e.preventDefault(); statsOn = !statsOn; stats.style.display = statsOn ? 'block' : 'none'; }
+  });
+
+  setProgress(1, 'Gotowe');
+  $('loadtxt').textContent = 'Gotowe';
+  btn.style.display = 'inline-block';
+
+  let frames = 0, tAcc = 0, fps = 0, last = performance.now();
+  const loop = () => {
+    const now = performance.now();
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    const locked = document.pointerLockElement === canvas;
+    player.update(dt, locked || autostart);
+    env.update(camera.position);
+    renderer.render(scene, camera);
+    minimap.update(dt, player.pos.x, player.pos.z, player.yaw);
+    frames++; tAcc += dt;
+    if (tAcc >= 0.5) {
+      fps = frames / tAcc; frames = 0; tAcc = 0;
+      if (statsOn) {
+        const i = renderer.info.render;
+        stats.textContent = `${fps.toFixed(0)} FPS\ncalls ${i.calls}  tris ${(i.triangles / 1000).toFixed(0)}k\n` +
+          `x ${player.pos.x.toFixed(0)} z ${player.pos.z.toFixed(0)}  ${player.speed.toFixed(1)} m/s${player.fast ? ' FAST' : ''}`;
+      }
+    }
+    requestAnimationFrame(loop);
+  };
+  loop();
+
+  if (autostart) {
+    enter();
+    if (q.get('big') === '1') minimap.toggleBig(true);
+  }
+  document.body.dataset.ready = '1';
+}
+
+main().catch((e) => {
+  console.error(e);
+  $('loadtxt').textContent = 'Błąd wczytywania: ' + (e instanceof Error ? e.message : String(e));
+  document.body.dataset.error = String(e);
+});

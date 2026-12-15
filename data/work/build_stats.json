@@ -1,0 +1,81 @@
+{
+ "roads": {
+  "n": 15,
+  "by_type": {
+   "tertiary": 3,
+   "track": 7,
+   "residential": 5
+  },
+  "length_m": 6302,
+  "max_seg_m": 4.0
+ },
+ "trees": {
+  "count": 4214,
+  "osm_nodes": 0,
+  "maxima_before_thinning": 4335,
+  "min_spacing": 3.0,
+  "mean_h": 16.8,
+  "mean_crown": 6.24
+ },
+ "lod2_roof_max_minus_lidar_p98": {
+  "median": -0.2,
+  "p10": -3.06,
+  "p90": -0.11
+ },
+ "ground_offset_lod2": {
+  "n": 163,
+  "base_minus_terrain_min": {
+   "min": -0.58,
+   "median": -0.28,
+   "max": 0.07
+  },
+  "base_minus_terrain_median": {
+   "min": -1.12,
+   "median": -0.5,
+   "max": -0.24
+  },
+  "floating_gt_0p3": 0,
+  "sunk_gt_0p3_below_terrain_median": 159,
+  "shifted_gross": 0
+ },
+ "buildings": {
+  "total": 207,
+  "by_source": {
+   "lod2": 163,
+   "osm_lidar": 39,
+   "lidar": 4,
+   "construction": 1
+  },
+  "wall_tris": 2697,
+  "roof_tris": 1184,
+  "roof_models_lidar": {
+   "gable": 14,
+   "hipped": 1,
+   "flat": 22,
+   "shed": 6
+  },
+  "labelled": 192
+ },
+ "spawn": {
+  "x": -8.49,
+  "z": 20.68,
+  "yaw": 1.2335
+ },
+ "candidates_included": [
+  "cand63",
+  "cand300",
+  "cand283",
+  "cand287"
+ ],
+ "files": {
+  "buildings.glb": 346996,
+  "buildings.json": 51318,
+  "meta.json": 661,
+  "places.json": 3041,
+  "roads.json": 35482,
+  "terrain_h.f32": 1641600,
+  "terrain_ortho.jpg": 2987690,
+  "trees.bin": 84280
+ },
+ "total_bytes": 5151068
+}

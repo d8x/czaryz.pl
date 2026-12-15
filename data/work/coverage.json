@@ -1,0 +1,84 @@
+{
+ "nmt": {
+  "file": "nmt_2023.asc",
+  "crs": "None",
+  "bounds": [
+   561735.5,
+   316069.5,
+   563969.5,
+   318412.5
+  ],
+  "res": [
+   1.0,
+   1.0
+  ],
+  "nodata": -9999.0,
+  "bbox_inside_raster": true,
+  "nodata_pixels_in_bbox": 0,
+  "pixels_in_bbox": 1635102,
+  "nodata_frac": 0.0,
+  "margin_m": {
+   "W": 272.5,
+   "S": 1083.5,
+   "E": 595.5,
+   "N": 62.5
+  }
+ },
+ "nmpt": {
+  "file": "nmpt_2023.asc",
+  "crs": "None",
+  "bounds": [
+   561735.5,
+   316069.5,
+   563969.5,
+   318412.5
+  ],
+  "res": [
+   1.0,
+   1.0
+  ],
+  "nodata": -9999.0,
+  "bbox_inside_raster": true,
+  "nodata_pixels_in_bbox": 0,
+  "pixels_in_bbox": 1635102,
+  "nodata_frac": 0.0,
+  "margin_m": {
+   "W": 272.5,
+   "S": 1083.5,
+   "E": 595.5,
+   "N": 62.5
+  }
+ },
+ "orto": {
+  "file": "orto_2024_rgb.tif",
+  "crs": "EPSG:2180",
+  "bounds": [
+   561736.0,
+   316070.25,
+   563969.5,
+   318412.75
+  ],
+  "res": [
+   0.25,
+   0.25
+  ],
+  "nodata": null,
+  "bbox_inside_raster": true,
+  "nodata_pixels_in_bbox": 0,
+  "pixels_in_bbox": 26161632,
+  "nodata_frac": 0.0,
+  "margin_m": {
+   "W": 272.0,
+   "S": 1082.75,
+   "E": 595.5,
+   "N": 62.75
+  }
+ },
+ "lod2": {
+  "buildings_intersecting_bbox": 163,
+  "by_sheet": {
+   "M-34-40-D-d-1-3": 163
+  }
+ },
+ "needed_downloads": []
+}

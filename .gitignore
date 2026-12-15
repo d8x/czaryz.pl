@@ -1,0 +1,10 @@
+.venv/
+node_modules/
+data/raw/
+*.part
+public/assets-mock/
+dist/
+# derived / large
+data/work/*.pkl
+data/preview/
+ZADANIE.md

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Spacer po Czaryżu</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:system-ui,Segoe UI,Roboto,sans-serif;color:#fff}
+  canvas#view{display:block;width:100vw;height:100vh}
+  .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;
+    background:radial-gradient(ellipse at center,rgba(30,45,30,.82),rgba(10,15,10,.95));text-align:center;z-index:10;padding:1rem}
+  .overlay.hidden{display:none}
+  h1{font-size:clamp(2rem,6vw,3.6rem);margin:.2em 0;font-weight:600;letter-spacing:.02em}
+  .controls{margin:1rem 0;line-height:1.7;color:#dfe8d8}
+  kbd{background:#ffffff22;border:1px solid #ffffff44;border-radius:4px;padding:1px 7px;font-family:inherit}
+  #bar{width:min(420px,80vw);height:10px;background:#ffffff22;border-radius:5px;overflow:hidden;margin:1rem 0 .3rem}
+  #barfill{height:100%;width:0;background:#9fd37a;transition:width .1s}
+  #startbtn{margin-top:1rem;padding:.8rem 2.2rem;font-size:1.2rem;border:0;border-radius:8px;background:#8ec36a;color:#10200a;cursor:pointer;display:none}
+  #startbtn:hover{background:#a6d884}
+  .credits{position:absolute;bottom:1rem;font-size:.85rem;color:#b8c4b0}
+  #hud{position:fixed;right:12px;bottom:12px;width:220px;z-index:5;display:none;text-align:center}
+  #mini{width:220px;height:220px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 10px #0008;background:#222;display:block}
+  #labels{margin-top:6px;font-size:13px;text-shadow:0 1px 3px #000,0 0 6px #000;line-height:1.35}
+  #addr{font-weight:600;font-size:15px}
+  #bigmap{position:fixed;inset:0;margin:auto;max-width:92vmin;max-height:92vmin;width:92vmin;height:92vmin;z-index:8;display:none;border:2px solid #fff;box-shadow:0 0 40px #000c;background:#222}
+  #stats{position:fixed;left:8px;top:8px;z-index:9;font:12px monospace;background:#000a;padding:4px 8px;border-radius:4px;display:none;white-space:pre}
+  #cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff9;border-radius:50%;z-index:4;display:none}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="cross"></div>
+<div id="stats"></div>
+<canvas id="bigmap" width="900" height="900"></canvas>
+<div id="hud"><canvas id="mini" width="440" height="440"></canvas>
+  <div id="labels"><div id="addr"></div><div id="place"></div></div></div>
+<div id="start" class="overlay">
+  <h1>Spacer po Czaryżu</h1>
+  <div class="controls">
+    <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> lub strzałki: ruch &nbsp; mysz: rozglądanie się</div>
+    <div><kbd>Shift</kbd>: bieg &nbsp; <kbd>F</kbd>: szybki tryb (debug) &nbsp; <kbd>M</kbd>: duża mapa &nbsp; <kbd>F3</kbd>: statystyki</div>
+    <div><kbd>Esc</kbd>: pauza</div>
+  </div>
+  <div id="bar"><div id="barfill"></div></div>
+  <div id="loadtxt">Wczytywanie…</div>
+  <button id="startbtn">Kliknij, aby rozpocząć</button>
+  <div class="credits">Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors</div>
+</div>
+<div id="pause" class="overlay hidden">
+  <h1>Pauza</h1>
+  <div class="controls">Kliknij, aby wrócić do spaceru.</div>
+  <div class="credits">Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors</div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+# Asset contract: pipeline (`tools/`, Python) → game (`src/`, Vite + Three.js)
+
+All files live in `public/assets/`. The game loads them by relative URL `assets/<file>` (Vite `base: './'`).
+
+## Coordinates
+
+- Source CRS: EPSG:2180 (E, N), heights PL-EVRF2007-NH.
+- Local frame (Three.js, metres): `x = E - E0`, `y = H - H0`, `z = -(N - N0)`. So +x = east, +y = up, -z = north.
+- `E0 = 562839`, `N0 = 317541` (village centre from OSM, 50.72145 N 19.89049 E). `H0` = floor(min NMT in the bbox), written to `meta.json`.
+- The game area is the village bbox from `data/work/bbox.json` (EPSG:2180 562008/317153 – 563374/318350).
+
+## Files
+
+### `meta.json`
+```json
+{
+  "origin": {"E0": 562839, "N0": 317541, "H0": 230, "crs": "EPSG:2180"},
+  "bounds": {"minX": -831, "maxX": 535, "minZ": -809, "maxZ": 388},
+  "terrain": {"heights": "terrain_h.f32", "cols": 684, "rows": 600, "cell": 2.0,
+               "x0": -831, "z0": -809, "texture": "terrain_ortho.jpg"},
+  "spawn": {"x": 0, "z": 0, "yaw": 0},
+  "files": {"buildings": "buildings.glb", "buildingsInfo": "buildings.json",
+             "roads": "roads.json", "trees": "trees.bin", "places": "places.json"},
+  "attribution": "Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors",
+  "generated": "ISO timestamp"
+}
+```
+(The numbers above are examples. The real values come from the pipeline.)
+
+### Terrain
+- `terrain_h.f32`: raw little-endian Float32, `rows × cols`, row-major. Row 0 = northernmost (smallest z), col 0 = westernmost (smallest x). Sample (r, c) is at `x = x0 + c*cell`, `z = z0 + r*cell`, value = height in local y (metres above H0). Bare-earth NMT, resampled from 1 m.
+- `terrain_ortho.jpg`: orthophoto 2024 covering exactly the terrain extent (`x0 … x0+(cols-1)*cell`, `z0 … z0+(rows-1)*cell`), north at the top of the image, longest side ≤ 4096 px, not shifted (verified on roof crops: footprints sit on the orto roofs; an earlier 4 m "shift" was a shadow artefact, see `data/work/alignment.json`). UV: u = (x - x0)/W, v = 1 - (z - z0)/H (three.js flipY default).
+
+### Buildings
+- `buildings.glb`: one scene, two meshes named `walls` and `roofs` (plus optional `ground` is NOT needed), each a single merged geometry, in local coordinates, already sitting on the terrain. Attributes:
+  - `POSITION`, `NORMAL`.
+  - `TEXCOORD_0`: walls: u = distance along the wall in metres, v = height above the building's ground level in metres. Roofs: u, v = local x, z in metres (for tiling a roof texture), with u running along the roof slope direction when known.
+  - `COLOR_0` on roofs: roof colour sampled from the orthophoto (linear RGB).
+  - `_BUILDING` (custom float attribute, scalar): index into `buildings.json` → three.js GLTFLoader exposes it as `geometry.attributes._building`.
+  - `_FACADE` (walls only, scalar 0/1): 1 if the wall faces a road (normal points towards a road centreline within 30 m). The game draws windows and a door only there; elsewhere fewer windows.
+  - Construction site (house without roof seen on orto 2024): walls only, no roof, `source: "construction"`.
+- `buildings.json`: array, index = `_BUILDING` value:
+  ```json
+  {"i": 0, "id": "PL.PZGiK.…", "source": "lod2|osm_lidar|lidar|construction",
+   "footprint": [[x, z], …], "ground": 12.3, "eave": 3.1, "ridge": 7.9,
+   "area": 112.5, "roofRGB": [r, g, b], "label": "Czaryż 23"}
+  ```
+  `footprint` is the 2D outline in local x/z (counter-clockwise, not closed) used for collisions and the minimap. `label` is the nearest house number within 40 m, or null.
+
+### Roads
+- `roads.json`: `[{"type": "tertiary|residential|track|…", "width": 5.5, "name": null, "pts": [[x, y, z], …]}]`. Centrelines draped on the terrain (y = terrain height), densified to ≤ 4 m spacing. The game builds the ribbons from these.
+
+### Trees
+- `trees.bin`: little-endian Float32, records of 5 floats: `x, y(ground), z, height, crownRadius`. From OSM `natural=tree`, plus tree tops detected in nDSM = NMPT − NMT (lidar 2023), including forests inside the bounds. No trees inside or touching building footprints, nor on road ribbons.
+
+### Places / addresses
+- `places.json`: `{"addresses": [{"label": "Czaryż 23", "x": 0, "z": 0}], "places": [{"name": "Pod Lasem", "x": 0, "z": 0}]}`. The minimap shows the nearest address label (there are no street names in this village).
+
+## Clarifications from the pipeline (tools/build_assets.py, binding for the game)
+
+- `meta.json.bounds` = the terrain extent (`maxX = x0+(cols-1)*cell`, `maxZ = z0+(rows-1)*cell`); rows = 600 means the grid reaches 1 m beyond the data bbox in the south.
+- `spawn.yaw` (radians): rotation about +y, counter-clockwise seen from above, `yaw = 0` looks towards -z (north); forward = `(-sin yaw, 0, -cos yaw)`. `spawn.x/z` is a point on a road centreline (y = terrain).
+- `buildings.json`: `ground` = absolute local y of the wall base; `eave` and `ridge` are heights ABOVE `ground` (metres), not absolute. `footprint` winding is counter-clockwise on a north-up map (x east, z south), i.e. shoelace over (x, z) is negative. `roofRGB` is sRGB 0-255 (construction site: grey placeholder [170,170,170], it has no roof). `source` values in use: `lod2`, `osm_lidar`, `lidar`, `construction`.
+- Every building has walls; every building except `construction` has roofs. Wall UV: u = metres along the wall, v = metres above the building's `ground` (skirt quads below the base have v < 0). Roof UV: u = true metres along the slope direction, v = metres along the contour direction (flat roofs: x, y).
+- `_FACADE` = 1 when the outward horizontal normal (or +-20 deg of it) hits a road centreline (not path/footway) within 30 m; walls are not occluded-tested against other buildings.
+- Materials in the GLB: `wall` (0) and `roof` (1), both doubleSided; roofs are white and meant to be multiplied by `COLOR_0` (linear RGB, float VEC3).
+- Custom attributes are written verbatim as `_BUILDING` and `_FACADE` (float SCALAR); three.js GLTFLoader lower-cases them (`_building`, `_facade`).
+- Roads: only OSM ways inside the terrain extent; segments cut at the extent boundary become separate entries; `name` is always null; types in the data: tertiary, residential, track.
+- Trees: record = x, y (terrain), z, height (m, top above ground), crown radius (m). There are no OSM tree nodes inside the bounds, so all trees come from the nDSM.

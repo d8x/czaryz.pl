@@ -1,0 +1,27 @@
+{
+ "lod2": {
+  "n_buildings": 161,
+  "best_dx_m": 0.0,
+  "best_dy_m": 0.0,
+  "score_best": 3.4633865356445312,
+  "score_at_zero": 3.4633865356445312
+ },
+ "osm": {
+  "n_buildings": 165,
+  "best_dx_m": 0.0,
+  "best_dy_m": 0.0,
+  "score_best": 3.4285552501678467,
+  "score_at_zero": 3.4285552501678467
+ },
+ "orto_vs_ndsm_shadow_biased": {
+  "orto_features_displaced_east_m": -4.0,
+  "orto_features_displaced_north_m": 1.5,
+  "area": "600x600 m around centre"
+ },
+ "orto_vs_ndsm": {
+  "orto_features_displaced_east_m": 0.0,
+  "orto_features_displaced_north_m": 0.0,
+  "area": "visual check of footprints on orto roofs (buildings 0,40,100,150)",
+  "note": "Earlier gradient cross-correlation gave (-4.0,+1.5) but locked onto building shadows, not roofs. Unshifted LoD2/OSM footprints sit on the orto roofs, so the verified shift is 0,0."
+ }
+}
