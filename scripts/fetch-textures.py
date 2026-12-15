@@ -2,7 +2,7 @@
 Untrusted downloads: each asset gets its own new directory, only image files are extracted (flat, by basename,
 extension whitelist, size cap), and nothing from the archives is ever executed.
 Usage: uv run python -I scripts/fetch-textures.py"""
-import json, os, subprocess, sys, zipfile
+import json, os, re, subprocess, sys, urllib.request, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,19 +15,42 @@ IMG = {".jpg", ".jpeg", ".png"}
 
 
 ALLOWED_HOSTS = {"ambientcg.com", "api.polyhaven.com", "dl.polyhaven.org"}
+_HOST_RE = re.compile(r"^[a-z0-9.-]+$")
+
+
+def _check_url(url):
+    """Only plain https URLs to the known CC0 hosts (checked on every redirect hop too)."""
+    from urllib.parse import urlsplit
+    if not isinstance(url, str) or any(c in url for c in "\\ \t\r\n") or any(ord(c) < 32 for c in url):
+        raise ValueError(f"refusing malformed URL: {url!r}")
+    u = urlsplit(url)
+    host = u.hostname or ""
+    if (u.scheme != "https" or u.username or u.password or u.port not in (None, 443)
+            or "@" in u.netloc or not _HOST_RE.match(host)
+            or not any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)):
+        raise ValueError(f"refusing unexpected URL: {url!r}")
+    return url
+
+
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_CheckedRedirect)
 
 
 def curl(url, out=None):
-    # URLs come from API responses: only https to the known CC0 hosts, passed via --url so they can't be read as options.
-    from urllib.parse import urlsplit
-    u = urlsplit(url)
-    host = (u.hostname or "").lower()
-    if u.scheme != "https" or not any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS):
-        raise ValueError(f"refusing unexpected URL: {url!r}")
-    cmd = ["curl", "-q", "-sSfL", "--proto", "=https", "--proto-redir", "=https", "-m", "300"]
-    cmd += (["-o", str(out)] if out else []) + ["--url", url]
-    r = subprocess.run(cmd, capture_output=True, check=True)
-    return r.stdout
+    # URLs come from API responses: validated here and on each redirect; no shell or curl argument parsing involved.
+    req = urllib.request.Request(_check_url(url), headers={"User-Agent": "texture-fetch/0.1"})
+    with _opener.open(req, timeout=300) as r:
+        data = r.read()
+    if out:
+        Path(out).write_bytes(data)
+    return data
 
 
 def fresh_dir(name):
