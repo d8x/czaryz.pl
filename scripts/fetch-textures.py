@@ -14,8 +14,18 @@ PH = ["box_profile_metal_sheet", "corrugated_iron"]
 IMG = {".jpg", ".jpeg", ".png"}
 
 
+ALLOWED_HOSTS = {"ambientcg.com", "api.polyhaven.com", "dl.polyhaven.org"}
+
+
 def curl(url, out=None):
-    cmd = ["curl", "-sSfL", "-m", "300", url] + (["-o", str(out)] if out else [])
+    # URLs come from API responses: only https to the known CC0 hosts, passed via --url so they can't be read as options.
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS):
+        raise ValueError(f"refusing unexpected URL: {url!r}")
+    cmd = ["curl", "-q", "-sSfL", "--proto", "=https", "--proto-redir", "=https", "-m", "300"]
+    cmd += (["-o", str(out)] if out else []) + ["--url", url]
     r = subprocess.run(cmd, capture_output=True, check=True)
     return r.stdout
 
