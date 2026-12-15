@@ -67,3 +67,15 @@ All files live in `public/assets/`. The game loads them by relative URL `assets/
 - Custom attributes are written verbatim as `_BUILDING` and `_FACADE` (float SCALAR); three.js GLTFLoader lower-cases them (`_building`, `_facade`).
 - Roads: only OSM ways inside the terrain extent; segments cut at the extent boundary become separate entries; `name` is always null; types in the data: tertiary, residential, track.
 - Trees: record = x, y (terrain), z, height (m, top above ground), crown radius (m). There are no OSM tree nodes inside the bounds, so all trees come from the nDSM.
+
+## v2 additions (2026-12-15; additive, the old fields stay)
+
+- `meta.terrain.textures` (optional, use it when present):
+  ```json
+  "textures": {
+    "low":  "terrain_ortho_2048.jpg",
+    "high": {"cols": 2, "rows": 2, "files": ["terrain_ortho_r0c0.jpg", "terrain_ortho_r0c1.jpg", "terrain_ortho_r1c0.jpg", "terrain_ortho_r1c1.jpg"]}
+  }
+  ```
+  `low` is one image for the whole extent, at most 2048 px (mobile). `high` is a row-major grid of tiles at the native ~0.25 m/px (row 0 = north, col 0 = west). Each tile covers exactly 1/cols × 1/rows of the terrain extent. Each tile is at most 4096 px a side. `texture` (the single 4096 image) stays for compatibility. All variants have baked shadows lightened (see the pipeline).
+- `meta.trees` (optional): `{"stride": 6}`. `trees.bin` records are then `x, y, z, height, crownRadius, kind`, where kind 0 = deciduous and 1 = conifer. Without `meta.trees` the stride is 5 and there is no kind.
