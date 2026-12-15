@@ -1,0 +1,37 @@
+{
+ "origin": {
+  "E0": 562839,
+  "N0": 317541,
+  "H0": 252,
+  "crs": "EPSG:2180"
+ },
+ "bounds": {
+  "minX": -831,
+  "maxX": 535,
+  "minZ": -809,
+  "maxZ": 389
+ },
+ "terrain": {
+  "heights": "terrain_h.f32",
+  "cols": 684,
+  "rows": 600,
+  "cell": 2.0,
+  "x0": -831,
+  "z0": -809,
+  "texture": "terrain_ortho.jpg"
+ },
+ "spawn": {
+  "x": -8.49,
+  "z": 20.68,
+  "yaw": 1.2335
+ },
+ "files": {
+  "buildings": "buildings.glb",
+  "buildingsInfo": "buildings.json",
+  "roads": "roads.json",
+  "trees": "trees.bin",
+  "places": "places.json"
+ },
+ "attribution": "Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors",
+ "generated": "2026-12-15T10:48:42+00:00"
+}
