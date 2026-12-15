@@ -34,9 +34,9 @@
   }
  },
  "spawn": {
-  "x": -8.49,
-  "z": 20.68,
-  "yaw": 1.2335
+  "x": 59.84,
+  "z": -9.02,
+  "yaw": -1.8216
  },
  "trees": {
   "stride": 6
@@ -46,8 +46,16 @@
   "buildingsInfo": "buildings.json",
   "roads": "roads.json",
   "trees": "trees.bin",
-  "places": "places.json"
+  "places": "places.json",
+  "objects": "objects.json"
  },
- "attribution": "Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors",
- "generated": "2026-12-15T11:30:44+00:00"
+ "attribution": "Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors, BDOT10k (GUGiK)",
+ "generated": "2026-12-15T12:48:48+00:00",
+ "landmarks": [
+  {
+   "name": "Remiza OSP / Świetlica Czaryż",
+   "x": 79.8,
+   "z": 18.4
+  }
+ ]
 }
