@@ -12,17 +12,17 @@ export function buildEnv(scene: THREE.Scene, minY: number, q: Quality): Env {
   const sky = new Sky();
   sky.scale.setScalar(4000);
   const u = sky.material.uniforms;
-  u.turbidity.value = 3.2;
-  u.rayleigh.value = 1.9;       // deeper blue zenith
-  u.mieCoefficient.value = 0.0035;
-  u.mieDirectionalG.value = 0.82;
+  u.turbidity.value = 2.2;
+  u.rayleigh.value = 2.4;       // deeper blue zenith / horizon
+  u.mieCoefficient.value = 0.0012; // less forward-scatter glare: looking towards the sun no longer washes the sky out to white
+  u.mieDirectionalG.value = 0.7;
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 47), THREE.MathUtils.degToRad(67)); // sun from ESE: azimuth 113 deg, elevation 47 deg (fitted from the ortho's cast shadows, ~9:30 solar time)
   u.sunPosition.value.copy(sunDir);
   u.time = wind;                 // the r187 Sky has procedural clouds; animate them with the shared clock
   u.cloudCoverage.value = 0.38;
   u.cloudDensity.value = 0.35;
-  // cap the sky's HDR range so the bright horizon / sun disc don't flood the bloom pass
-  sky.material.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( min( texColor, vec3( 2.4 ) ), 1.0 );'); };
+  // cap the sky's HDR range so the bright horizon / sun disc don't flood the bloom pass, and pull it towards blue (it was washed out to white when looking towards the sun)
+  sky.material.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'texColor = mix( texColor, texColor * vec3( 0.45, 0.62, 1.2 ), 0.92 ); gl_FragColor = vec4( min( texColor, vec3( 1.9 ) ), 1.0 );'); };
   scene.add(sky);
 
   // sky light matches the sky (cool blue), ground bounce is warm grass/soil

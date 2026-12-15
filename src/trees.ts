@@ -374,7 +374,9 @@ export function buildTrees(data: Float32Array, meta: unknown, q: Quality): THREE
         const h = Math.max(data[i * stride + 3], 2);
         // keep crowns compact: deciduous width <= ~1.3x crown height (crown ~0.64 h), conifer width <= 0.45 h
         const rMax = conifer ? 0.225 * h : 0.42 * h;
-        const r = Math.min(Math.max(data[i * stride + 4], 0.6), Math.max(rMax, 0.6));
+        // deciduous crowns: width at least ~0.5 x crown height (crown ~0.64 h), no tall narrow poplars
+        const rMin = conifer ? 0.6 : Math.min(0.2 * h, rMax);
+        const r = Math.min(Math.max(data[i * stride + 4], 0.6, rMin), Math.max(rMax, 0.6));
         s.set(r, h, r);
         m4.compose(p, qt, s);
         im.setMatrixAt(k, m4);

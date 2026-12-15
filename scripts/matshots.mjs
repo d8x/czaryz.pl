@@ -11,6 +11,7 @@ const views = {
   xroads_se: { x: 40, z: 10, yaw: -1.9, pitch: 0.0 },
   xroads_ne: { x: 80, z: -30, yaw: 2.6, pitch: -0.02 },
   remiza: { x: 70, z: -12, yaw: -2.6, pitch: 0.0 },
+  remiza_close: { x: 78, z: -2, yaw: 3.14, pitch: 0.05 },
 };
 const want = only ? only.split(',') : Object.keys(views);
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });

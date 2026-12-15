@@ -61,7 +61,7 @@ async function main() {
   const terrain = buildTerrain(assets, renderer, quality);
   scene.add(terrain);
   scene.add(buildRoads(assets.roads, hm, quality));
-  const b = await buildBuildings(assets.glb, assets.buildings, quality);
+  const b = await buildBuildings(assets.glb, assets.buildings, quality, hm);
   scene.add(b.group);
   scene.add(buildTrees(assets.trees, meta, quality));
   await terrain.userData.ready;
