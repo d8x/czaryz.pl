@@ -2,11 +2,15 @@
 <html lang="pl">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="theme-color" content="#101810" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <title>Spacer po Czaryżu</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:system-ui,Segoe UI,Roboto,sans-serif;color:#fff}
-  canvas#view{display:block;width:100vw;height:100vh}
+  canvas#view{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none;-webkit-touch-callout:none}
+  html,body{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none;touch-action:none}
   .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;
     background:radial-gradient(ellipse at center,rgba(30,45,30,.82),rgba(10,15,10,.95));text-align:center;z-index:10;padding:1rem}
   .overlay.hidden{display:none}
@@ -25,18 +29,75 @@
   #bigmap{position:fixed;inset:0;margin:auto;max-width:92vmin;max-height:92vmin;width:92vmin;height:92vmin;z-index:8;display:none;border:2px solid #fff;box-shadow:0 0 40px #000c;background:#222}
   #stats{position:fixed;left:8px;top:8px;z-index:9;font:12px monospace;background:#000a;padding:4px 8px;border-radius:4px;display:none;white-space:pre}
   #cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff9;border-radius:50%;z-index:4;display:none}
+  /* quality selector */
+  .qsel{margin:.8rem 0 0;display:flex;gap:.4rem;align-items:center;justify-content:center;font-size:.9rem;color:#dfe8d8;flex-wrap:wrap}
+  .qsel button{padding:.35rem .8rem;border:1px solid #ffffff55;border-radius:6px;background:#ffffff14;color:#fff;font:inherit;cursor:pointer}
+  .qsel button.on{background:#8ec36a;color:#10200a;border-color:#8ec36a}
+  .overlay{height:100vh;height:100dvh;overflow:auto;box-sizing:border-box}
+  .overlay{padding-top:max(1rem,env(safe-area-inset-top));padding-bottom:max(1rem,env(safe-area-inset-bottom))}
+  .onlytouch{display:none}
+  #hint{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top));z-index:12;background:#000b;color:#ffe9a8;padding:6px 12px;border-radius:6px;font-size:13px;display:none;max-width:90vw;text-align:center}
+  #rotate{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);z-index:12;background:#000b;padding:10px 16px;border-radius:10px;font-size:15px;display:none;pointer-events:none;text-align:center}
+  #ctxmsg{position:fixed;inset:0;z-index:30;background:#000e;display:none;align-items:center;justify-content:center;text-align:center;padding:1rem;font-size:1.1rem}
+  #bigclose{position:fixed;right:calc(10px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));z-index:9;width:44px;height:44px;border-radius:50%;border:2px solid #fff;background:#000a;color:#fff;font-size:22px;display:none}
+  /* touch UI */
+  #touch{display:none}
+  body.mobile #touch.on{display:block}
+  #joy{position:fixed;left:calc(18px + env(safe-area-inset-left));bottom:calc(18px + env(safe-area-inset-bottom));width:130px;height:130px;border-radius:50%;
+    background:#ffffff1a;border:2px solid #ffffff66;z-index:6;touch-action:none}
+  #joyk{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px;border-radius:50%;background:#ffffffaa;border:2px solid #fff}
+  .tb{position:fixed;width:46px;height:46px;border-radius:50%;border:2px solid #fff;background:#000a;color:#fff;font-size:18px;z-index:7;
+    display:flex;align-items:center;justify-content:center;padding:0;touch-action:none}
+  .tb.on{background:#8ec36a;color:#10200a}
+  #tpause{right:calc(10px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top))}
+  #tmap{right:calc(66px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top))}
+  #trun{left:calc(160px + env(safe-area-inset-left));bottom:calc(22px + env(safe-area-inset-bottom))}
+  /* phones / touch layout */
+  body.mobile{--mini:120px}
+  body.mobile .onlydesktop{display:none}
+  body.mobile .onlytouch{display:block}
+  body.mobile #hud{width:var(--mini);right:calc(8px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));pointer-events:none}
+  body.mobile #mini{width:var(--mini);height:var(--mini);border-width:1px}
+  body.mobile #labels{font-size:11px;line-height:1.2;width:max-content;max-width:42vw;margin-left:auto}
+  body.mobile #addr{font-size:12px}
+  body.mobile #bigmap{inset:0;margin:auto;width:min(100vw,100dvh);height:min(100vw,100dvh);max-width:none;max-height:none;border:0}
+  body.mobile #stats{top:calc(8px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));font-size:10px}
+  body.mobile h1{font-size:clamp(1.5rem,7vw,2.4rem)}
+  body.mobile .controls{margin:.5rem 0;line-height:1.45;font-size:.95rem}
+  body.mobile #startbtn{padding:.7rem 1.8rem;font-size:1.1rem}
+  body.mobile .credits{position:static;margin-top:.8rem;font-size:.7rem}
+  @media (max-height:480px){
+    body.mobile h1{font-size:1.5rem;margin:.1em 0}
+    body.mobile .controls{margin:.3rem 0;font-size:.85rem;line-height:1.3}
+    body.mobile #bar{margin:.4rem 0 .2rem}
+    body.mobile #startbtn{margin-top:.4rem;padding:.5rem 1.4rem}
+    body.mobile .qsel{margin-top:.4rem}
+    #joy{width:110px;height:110px} #joyk{width:48px;height:48px;margin:-24px} #trun{left:calc(140px + env(safe-area-inset-left))}
+  }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="cross"></div>
+<div id="hint"></div>
+<div id="rotate">Obróć telefon poziomo, żeby było wygodniej</div>
+<div id="ctxmsg">Utracono kontekst grafiki (WebGL). Strona zostanie odświeżona po jego przywróceniu…</div>
+<div id="touch"><div id="joy"><div id="joyk"></div></div>
+  <button class="tb" id="trun" aria-label="Bieg">&#x1F3C3;</button>
+  <button class="tb" id="tmap" aria-label="Mapa">&#x1F5FA;</button>
+  <button class="tb" id="tpause" aria-label="Pauza">&#x23F8;</button></div>
+<button id="bigclose" aria-label="Zamknij mapę">&#x2715;</button>
 <div id="stats"></div>
 <canvas id="bigmap" width="900" height="900"></canvas>
 <div id="hud"><canvas id="mini" width="440" height="440"></canvas>
   <div id="labels"><div id="addr"></div><div id="place"></div></div></div>
 <div id="start" class="overlay">
   <h1>Spacer po Czaryżu</h1>
-  <div class="controls">
+  <div class="controls onlytouch">
+    <div>Lewy drążek: ruch (do końca = bieg) &nbsp; przeciągnij po prawej stronie: rozglądanie się</div>
+    <div>Przyciski: bieg, mapa, pauza (&#x23F8;)</div>
+  </div>
+  <div class="controls onlydesktop">
     <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> lub strzałki: ruch &nbsp; mysz: rozglądanie się</div>
     <div><kbd>Shift</kbd>: bieg &nbsp; <kbd>F</kbd>: szybki tryb (debug) &nbsp; <kbd>M</kbd>: duża mapa &nbsp; <kbd>F3</kbd>: statystyki</div>
     <div><kbd>Esc</kbd>: pauza</div>
@@ -44,11 +105,13 @@
   <div id="bar"><div id="barfill"></div></div>
   <div id="loadtxt">Wczytywanie…</div>
   <button id="startbtn">Kliknij, aby rozpocząć</button>
+  <div class="qsel" data-qsel></div>
   <div class="credits">Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors</div>
 </div>
 <div id="pause" class="overlay hidden">
   <h1>Pauza</h1>
-  <div class="controls">Kliknij, aby wrócić do spaceru.</div>
+  <div class="controls"><span class="onlydesktop">Kliknij, aby wrócić do spaceru.</span><button id="resumebtn" class="onlytouch" style="padding:.7rem 1.8rem;font-size:1.1rem;border:0;border-radius:8px;background:#8ec36a;color:#10200a">Wróć do spaceru</button></div>
+  <div class="qsel" data-qsel></div>
   <div class="credits">Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors</div>
 </div>
 <script type="module" src="/src/main.ts"></script>

@@ -1,9 +1,10 @@
+import type { Quality } from './quality';
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 
 export interface Env { sun: THREE.DirectionalLight; update(center: THREE.Vector3): void }
 
-export function buildEnv(scene: THREE.Scene, minY: number): Env {
+export function buildEnv(scene: THREE.Scene, minY: number, _q?: Quality): Env {
   const fogColor = new THREE.Color(0xb9cfe2);
   scene.fog = new THREE.FogExp2(fogColor, 0.0024);
 

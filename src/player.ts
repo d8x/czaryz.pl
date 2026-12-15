@@ -9,6 +9,9 @@ export class Player {
   yaw = 0; // 0 = looking north (-z); positive = turn left
   pitch = 0;
   fast = false;
+  /** Toggled by the touch run button. */
+  touchRun = false;
+  private ax = 0; private ay = 0; // analog input (touch joystick): ax right, ay forward, magnitude <= 1
   private keys = new Set<string>();
   private eyeY = 0;
   constructor(private cam: THREE.PerspectiveCamera, private hm: Heightmap, private col: Collision,
@@ -28,20 +31,25 @@ export class Player {
     this.col.resolve(this.pos, RADIUS);
     this.apply();
   }
+  setAnalog(x: number, y: number) { this.ax = x; this.ay = y; }
   look(dx: number, dy: number) {
     this.yaw -= dx * 0.0022;
     this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - dy * 0.0022));
   }
   get speed() {
     if (this.fast) return 15;
+    const am = Math.hypot(this.ax, this.ay);
+    if (am > 0) return (this.touchRun || am > 0.92 ? 4 : 1.4) * Math.max(am, 0.25); // edge of the stick = run
     return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 4 : 1.4;
   }
   update(dt: number, active: boolean) {
     if (active) {
       const k = this.keys;
-      const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-      const s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      let f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+      let s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      if (!(f || s)) { f = this.ay; s = this.ax; }
       if (f || s) {
+        // keyboard: constant speed; touch stick: f,s are already analog, speed scales with deflection (see `speed`)
         const l = Math.hypot(f, s), sp = this.speed * dt / l;
         const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
         // forward = (-sin, -cos), right = (cos, -sin)

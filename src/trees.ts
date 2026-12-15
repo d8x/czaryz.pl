@@ -1,3 +1,4 @@
+import type { Quality } from './quality';
 import * as THREE from 'three';
 
 function paint(g: THREE.BufferGeometry, r: number, gr: number, b: number) {
@@ -43,7 +44,7 @@ function coniferGeometry() {
 }
 
 /** trees.bin: x, y, z, height, crownRadius (float32 each). Chunked InstancedMeshes (frustum culled per chunk). */
-export function buildTrees(data: Float32Array): THREE.Group {
+export function buildTrees(data: Float32Array, _q?: Quality): THREE.Group {
   const group = new THREE.Group();
   const CH = 100;
   const chunks = new Map<string, number[]>();

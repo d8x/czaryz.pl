@@ -46,10 +46,15 @@ export function isMobileDevice(): boolean {
   return coarse && touch;
 }
 
-/** URL param `q=low|medium|high` overrides; otherwise mobile → low, desktop → high. */
+export const STORAGE_KEY = 'spacer.q';
+function storedLevel(): string | null {
+  try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
+}
+
+/** URL param `q=low|medium|high` overrides, then the localStorage choice; otherwise mobile → low, desktop → high. */
 export function detectQuality(params: URLSearchParams): Quality {
   const mobile = params.get('mobile') === '1' || (params.get('mobile') !== '0' && isMobileDevice());
-  const forced = params.get('q');
+  const forced = params.get('q') ?? storedLevel();
   const level: QualityLevel =
     forced === 'low' || forced === 'medium' || forced === 'high' ? forced : mobile ? 'low' : 'high';
   return { level, mobile, ...PRESETS[level] };

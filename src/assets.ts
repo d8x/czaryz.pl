@@ -1,7 +1,8 @@
 export interface Meta {
   origin: { E0: number; N0: number; H0: number; crs: string };
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  terrain: { heights: string; cols: number; rows: number; cell: number; x0: number; z0: number; texture: string };
+  terrain: { heights: string; cols: number; rows: number; cell: number; x0: number; z0: number; texture: string;
+    textures?: { low?: string; high?: { cols: number; rows: number; files: string[] } } };
   spawn: { x: number; z: number; yaw: number };
   files: { buildings: string; buildingsInfo: string; roads: string; trees: string; places: string };
   attribution: string;
@@ -17,7 +18,8 @@ export interface Assets {
   base: string;
   meta: Meta;
   heights: Float32Array;
-  ortho: HTMLImageElement;
+  ortho: HTMLImageElement;        // single-image orthophoto: textures.low on low quality, else `texture`
+  orthoTiles?: { cols: number; rows: number; images: HTMLImageElement[] }; // row-major, row 0 = north; only when high + meta has tiles
   glb: ArrayBuffer;
   buildings: BuildingInfo[];
   roads: Road[];
@@ -51,7 +53,19 @@ async function fetchBytes(url: string, onProgress: (f: number) => void): Promise
   return out.buffer;
 }
 
-export async function loadAssets(baseName: string, onProgress: (f: number, label: string) => void): Promise<Assets> {
+export interface LoadOpts { terrainTexture?: 'low' | 'high' }
+
+function decodeImage(buf: ArrayBuffer, name: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(new Blob([buf]));
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Nie można zdekodować ' + name)); };
+    img.src = url;
+  });
+}
+
+export async function loadAssets(baseName: string, onProgress: (f: number, label: string) => void, opts: LoadOpts = {}): Promise<Assets> {
   const base = baseName.replace(/\/+$/, '') + '/';
   const prog: Record<string, number> = {};
   const weights: Record<string, number> = { ortho: 0.35, glb: 0.25, heights: 0.15, trees: 0.1, small: 0.15 };
@@ -66,13 +80,19 @@ export async function loadAssets(baseName: string, onProgress: (f: number, label
   const jsonOf = async <T>(name: string, k: string) =>
     JSON.parse(new TextDecoder().decode(await fetchBytes(base + name, report(k, name)))) as T;
 
-  const orthoP = fetchBytes(base + meta.terrain.texture, report('ortho', 'Ortofotomapa')).then(
-    (buf) => new Promise<HTMLImageElement>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('Nie można zdekodować ' + meta.terrain.texture));
-      img.src = URL.createObjectURL(new Blob([buf]));
-    }));
+  const tex = meta.terrain.textures;
+  const wantLow = opts.terrainTexture === 'low' && !!tex?.low;
+  const orthoName = wantLow ? tex!.low! : meta.terrain.texture;
+  const tiles = !wantLow && opts.terrainTexture === 'high' ? tex?.high : undefined;
+  const orthoP = fetchBytes(base + orthoName, report('ortho', 'Ortofotomapa')).then((buf) => decodeImage(buf, orthoName));
+  // Tiles are fetched and decoded one at a time (bounded peak memory), after the main image.
+  const tilesP = tiles
+    ? orthoP.then(async () => {
+        const images: HTMLImageElement[] = [];
+        for (const f of tiles.files) images.push(await decodeImage(await fetchBytes(base + f, () => {}), f));
+        return { cols: tiles.cols, rows: tiles.rows, images };
+      }).catch((e) => { console.warn('ortho tiles unavailable, using single texture', e); return undefined; })
+    : Promise.resolve(undefined);
   const [ortho, hbuf, glb, tbuf, buildings, roads, places] = await Promise.all([
     orthoP,
     fetchBytes(base + meta.terrain.heights, report('heights', 'Teren')),
@@ -82,8 +102,9 @@ export async function loadAssets(baseName: string, onProgress: (f: number, label
     jsonOf<Road[]>(meta.files.roads, 'small'),
     jsonOf<Places>(meta.files.places, 'small'),
   ]);
+  const orthoTiles = await tilesP;
   onProgress(1, 'Gotowe');
   const heights = new Float32Array(hbuf);
   if (heights.length !== meta.terrain.cols * meta.terrain.rows) throw new Error('terrain_h.f32: nieprawidłowy rozmiar');
-  return { base, meta, heights, ortho, glb, buildings, roads, trees: new Float32Array(tbuf), places };
+  return { base, meta, heights, ortho, orthoTiles, glb, buildings, roads, trees: new Float32Array(tbuf), places };
 }
