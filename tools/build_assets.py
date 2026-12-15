@@ -1,6 +1,7 @@
-"""Regenerates everything in public/assets/ from data/raw (+ data/work/{bbox,alignment,buildings_compare*}). Run: uv run python tools/build_assets.py
+"""v2: terrain texture variants (de-shadowed), tree kinds, roof overhangs.
+Regenerates everything in public/assets/ from data/raw (+ data/work/{bbox,alignment,buildings_compare*}). Run: uv run python tools/build_assets.py
 Frame: x = E-E0, y = H-H0, z = -(N-N0). Internally all geometry is kept in absolute (E, N, H) and converted when written."""
-import json, sys, io, re, zipfile, math, time, datetime, pickle, collections
+import os, json, sys, io, re, zipfile, math, time, datetime, pickle, collections
 from pathlib import Path
 import numpy as np, rasterio
 from rasterio import features
@@ -15,7 +16,7 @@ from PIL import Image
 import mapbox_earcut as earcut
 from lxml import etree
 sys.path.insert(0, str(Path(__file__).parent))
-import common, glbwrite
+import common, glbwrite, trees as treemod, deshadow
 from common import ROOT, RAW, WORK, B, GEN, GML
 
 OUT = ROOT / 'public/assets'; OUT.mkdir(parents=True, exist_ok=True)
@@ -61,15 +62,13 @@ def terr(E, N):
     return v.reshape(E.shape)
 
 # ============================================================ orthophoto (shifted into the lidar frame)
-W_TEX = 4096; H_TEX = int(round(W_TEX * (rows - 1) / (cols - 1)))
 with rasterio.open(RAW / 'orto_2024_rgb.tif') as o:
     ot = o.transform; px = ot.a
     left, top = EXT_E0 + OSHIFT_E, EXT_N1 + OSHIFT_N
     c0 = int(round((left - ot.c) / px)); r0 = int(round((ot.f - top) / -ot.e))
     wpx = int(round((EXT_E1 - EXT_E0) / px)); hpx = int(round((EXT_N1 - EXT_N0) / px))
     ORTO = o.read(window=rasterio.windows.Window(c0, r0, wpx, hpx))[:3]           # lidar-aligned: pixel (r,c) <-> E=EXT_E0+c*px, N=EXT_N1-r*px
-Image.fromarray(np.moveaxis(ORTO, 0, -1)).resize((W_TEX, H_TEX), Image.LANCZOS).save(OUT / 'terrain_ortho.jpg', quality=85, optimize=True)
-log('orto', ORTO.shape, '->', W_TEX, H_TEX)
+log('orto', ORTO.shape)
 OTR = rasterio.transform.Affine(px, 0, EXT_E0, 0, -px, EXT_N1)
 
 # ============================================================ roads
@@ -285,8 +284,9 @@ def roof_fn(fit):
         d = np.c_[np.asarray(E, float) - c[0], np.asarray(N, float) - c[1]]; p = d @ a; q = d @ b
         if m == 'flat': return np.full(len(p), fit['top'])
         if m == 'shed': return fit['plane'][0] + p * fit['plane'][1] + q * fit['plane'][2]
-        if m == 'gable': return fit['eave'] + (fit['ridge'] - fit['eave']) * np.clip(1 - np.abs(q) / hw, 0, 1)
-        return fit['eave'] + (fit['ridge'] - fit['eave']) * np.clip(np.minimum(hw - np.abs(q), hl - np.abs(p)) / hw, 0, 1)
+        lo = -0.6 / hw      # the overhang continues the roof plane below the eave line (<= 0.6 m outside)
+        if m == 'gable': return fit['eave'] + (fit['ridge'] - fit['eave']) * np.clip(1 - np.abs(q) / hw, lo, 1)
+        return fit['eave'] + (fit['ridge'] - fit['eave']) * np.clip(np.minimum(hw - np.abs(q), hl - np.abs(p)) / hw, lo, 1)
     return f
 
 def roof_regions(fit):
@@ -299,23 +299,38 @@ def roof_regions(fit):
         regs = [Polygon(W([(-hl - big, 0), (hl + big, 0), (hl + big, hw + big), (-hl - big, hw + big)])),
                 Polygon(W([(-hl - big, 0), (hl + big, 0), (hl + big, -hw - big), (-hl - big, -hw - big)]))]
         return regs, [LineString(W([(-hl - big, 0), (hl + big, 0)]))]
-    s = hl - hw; k = big  # hipped: extend regions outward a bit
-    regs = [Polygon(W([(-hl - k, -hw - k), (-hl - k, hw + k), (-s, 0)] if False else [(-hl, -hw), (-hl, hw), (-s, 0)])),
-            Polygon(W([(hl, -hw), (hl, hw), (s, 0)])),
-            Polygon(W([(-hl, -hw), (hl, -hw), (s, 0), (-s, 0)])),
-            Polygon(W([(-hl, hw), (hl, hw), (s, 0), (-s, 0)]))]
+    s = hl - hw; k = 1.0   # hipped: the four facets continue past the eave along the 45 degree hip lines
+    regs = [Polygon(W([(-hl - k, -hw - k), (-hl - k, hw + k), (-s, 0)])),
+            Polygon(W([(hl + k, -hw - k), (hl + k, hw + k), (s, 0)])),
+            Polygon(W([(-hl - k, -hw - k), (hl + k, -hw - k), (s, 0), (-s, 0)])),
+            Polygon(W([(-hl - k, hw + k), (hl + k, hw + k), (s, 0), (-s, 0)]))]
     regs = [r.buffer(0.02, join_style=2) for r in regs]
     lines = [LineString(W([(-s, 0), (s, 0)]))] + [LineString(W(l)) for l in ([(-hl, -hw), (-s, 0)], [(-hl, hw), (-s, 0)], [(hl, -hw), (s, 0)], [(hl, hw), (s, 0)])]
     return regs, lines
 
-def build_generated(bid, poly, ground, fit, col, with_roof=True, wall_top=None):
+EAVE_OVH, GABLE_OVH = 0.4, 0.3
+def overhang_outline(poly, fit, others):
+    """roof outline of a generated roof: footprint + 0.4 m at the eaves (across the ridge) and 0.3 m at the gable ends (along the ridge).
+    hipped: 0.4 m all round; flat / shed: 0.3 m all round. Never reaches into neighbouring buildings."""
+    c, a, b, hl, hw = fit['c'], fit['a'], fit['b'], fit['hl'], fit['hw']; m = fit['model']
+    ep, eq = {'gable': (GABLE_OVH, EAVE_OVH), 'hipped': (EAVE_OVH, EAVE_OVH)}.get(m, (GABLE_OVH, GABLE_OVH))
+    W = lambda pq: [tuple(c + p * a + q * b) for p, q in pq]
+    bx = Polygon(W([(-hl - ep, -hw - eq), (hl + ep, -hw - eq), (hl + ep, hw + eq), (-hl - ep, hw + eq)]))
+    out = poly.buffer(max(ep, eq), join_style=2).intersection(bx)
+    if others is not None and not others.is_empty: out = out.difference(others.buffer(0.1))
+    out = out.union(poly)
+    if out.geom_type != 'Polygon': out = max(out.geoms, key=lambda g: g.area)
+    return out
+
+def build_generated(bid, poly, ground, fit, col, with_roof=True, wall_top=None, rpoly=None):
     """walls (+ fitted roof) for a footprint polygon (absolute coords), ground = min terrain (absolute H)"""
     poly = orient(poly, 1.0)
     f = roof_fn(fit) if with_roof else None
     regs, lines = roof_regions(fit) if with_roof else ([None], [])
+    rp = rpoly if rpoly is not None else poly
     if with_roof:
         for reg in regs:
-            part = poly if reg is None else poly.intersection(reg)
+            part = rp if reg is None else rp.intersection(reg)
             for g in ([part] if part.geom_type == 'Polygon' else [q for q in getattr(part, 'geoms', []) if q.geom_type == 'Polygon']):
                 if g.area < 0.05: continue
                 ext = np.array(g.exterior.coords)[:-1]; z = f(ext[:, 0], ext[:, 1])
@@ -415,7 +430,51 @@ def register(bid, source, ident, poly, ground, eave_h, ridge_h, col, extra=None)
     binfo.append(d); all_fp_for_exclusion.append(poly)
     return d
 
-roof_vs_lidar = []
+
+def extend_lod2_gable(roof, fp, others):
+    """LoD2 RoofSurfaces end exactly at the wall footprint (no eaves). For simple gable roofs (2 planar rectangular faces sharing the ridge)
+    extend both planes: +0.4 m horizontally past the eave, +0.3 m past each gable end. Returns (new roof list, 'extended') or (roof, reason why it was left unchanged)."""
+    if len(roof) != 2 or any(len(h) for _, h in roof): return roof, 'not_2_faces_or_has_holes'
+    def drop_collinear(r):
+        r = np.array(r, float); keep = []
+        for i in range(len(r)):
+            u, v = r[i] - r[i - 1], r[(i + 1) % len(r)] - r[i]
+            if np.linalg.norm(np.cross(u, v)) > 0.02 * max(np.linalg.norm(u) * np.linalg.norm(v), 1e-9) + 1e-6: keep.append(i)
+        return [tuple(r[i]) for i in keep]
+    faces = [drop_collinear(strip(e)) for e, _ in roof]
+    if any(len(f) != 4 for f in faces): return roof, 'face_not_a_quad'
+    F = [np.array(f, float) for f in faces]
+    # ridge = the shared top edge: the two highest vertices of both faces must coincide pairwise
+    tops = []
+    for f in F:
+        o = np.argsort(-f[:, 2]); tops.append(f[o[:2]])
+    if abs(tops[0][:, 2] - tops[0][0, 2]).max() > 0.15 or abs(tops[1][:, 2] - tops[1][0, 2]).max() > 0.15: return roof, 'ridge_not_horizontal'
+    if abs(tops[0][0, 2] - tops[1][0, 2]) > 0.15: return roof, 'faces_differ_in_ridge_height'
+    r0 = tops[0]; a = r0[1, :2] - r0[0, :2]; L = np.hypot(*a)
+    if L < 1.0: return roof, 'ridge_too_short'
+    a /= L
+    new = []
+    for f in F:
+        o = np.argsort(-f[:, 2]); ridge_idx, eave_idx = o[:2], o[2:]
+        if abs(f[eave_idx, 2][0] - f[eave_idx, 2][1]) > 0.15 or f[ridge_idx, 2][0] - f[eave_idx, 2].max() < 0.3: return roof, 'eave_not_horizontal_or_roof_flat'
+        rc = f[ridge_idx, :2].mean(0); ec = f[eave_idx, :2].mean(0)
+        d = ec - rc; dl = np.hypot(*d); 
+        if dl < 0.5: return roof, 'degenerate_slope'
+        dn = d / dl; slope = (f[ridge_idx, 2].mean() - f[eave_idx, 2].mean()) / dl
+        # rectangular in (a, dn)?
+        pr = (f[ridge_idx, :2] - rc) @ a; pe = (f[eave_idx, :2] - ec) @ a
+        if abs(np.sort(pr) - np.sort(pe)).max() > 0.15: return roof, 'not_rectangular'
+        g = f.copy(); pc = (f[:, :2] - f[:, :2].mean(0)) @ a
+        for i in range(4):
+            g[i, :2] += np.sign(pc[i]) * GABLE_OVH * a
+            if i in eave_idx: g[i, :2] += dn * EAVE_OVH; g[i, 2] -= EAVE_OVH * slope
+        new.append(g)
+    ext = unary_union([Polygon(g[:, :2]).buffer(0) for g in new])
+    extra = ext.difference(fp.buffer(0.02))
+    if others is not None and extra.intersects(others): return roof, 'neighbour_in_the_way'
+    return [(np.vstack([g, g[:1]]), []) for g in new], 'extended'
+
+roof_vs_lidar = []; OVH = collections.Counter(); OVH_IDS = []
 offs = []     # ground offset stats for LoD2
 sunk_fix = 0
 for ident in lod_ids:
@@ -437,7 +496,11 @@ for ident in lod_ids:
     col = common_col = sample_orto(fp)
     lin = srgb2lin(col)
     fpp = prep(fp.buffer(0.15))
-    for e, hs in d['roof']: add_roof_poly(strip(e), [strip(h) for h in hs], bid, lin)
+    oth = unary_union([g for (src_, _), g in cgeoms.items() if src_ in ('osm', 'lod2') and g.intersection(fp).area < 0.5 * min(g.area, fp.area)])
+    roof_new, ext_ok = extend_lod2_gable(d['roof'], fp, oth)
+    OVH['lod2_' + ('extended' if ext_ok == 'extended' else 'unchanged:' + ext_ok)] += 1
+    if ext_ok == 'extended': OVH_IDS.append(ident)
+    for e, hs in roof_new: add_roof_poly(strip(e), [strip(h) for h in hs], bid, lin)
     for e, hs in d['wall']: add_wall_poly(strip(e), [strip(h) for h in hs], bid, gz, fpp, fp.buffer(0.0))
     # skirt below the walls where the terrain under the footprint is lower than the base (slope): avoids floating buildings
     tmin = tz.min()
@@ -460,7 +523,10 @@ def lidar_building(source, ident, poly):
     bid = len(binfo); poly = clean_fp(poly, 0.12)
     pts = ring_sample_pts(poly, 1.0); ground = float(terr(pts[:, 0], pts[:, 1]).min())
     fit = fit_roof(poly, ground); fit_models[fit['model']] += 1
-    col = sample_orto(poly); build_generated(bid, poly, ground, fit, srgb2lin(col))
+    col = sample_orto(poly)
+    others = unary_union([g for (src_, _), g in cgeoms.items() if src_ in ('osm', 'lod2') and g.intersection(poly).area < 0.5 * min(g.area, poly.area)] + [g for g in all_fp_for_exclusion if g.intersection(poly).area < 0.5 * min(g.area, poly.area)])
+    rpoly = overhang_outline(poly, fit, others); OVH['lidar'] += 1
+    build_generated(bid, poly, ground, fit, srgb2lin(col), rpoly=rpoly)
     fits.append((ident, fit['model'], fit['n'], None if fit['mse'] is None else round(fit['mse'], 3), round(fit['eave'] - ground, 2), round(fit['ridge'] - ground, 2)))
     return register(bid, source, ident, poly, ground, fit['eave'] - ground, fit['ridge'] - ground, col)
 osm_poly = {str(b['id']): b['geom'] for b in common.osm_buildings()}
@@ -490,54 +556,75 @@ log('GLB written', walls.tris, 'wall tris', roofs.tris, 'roof tris')
 # ============================================================ trees
 tw = 1.0
 ndsm = np.clip(nmpt - nmt, 0, None); ndsm = np.nan_to_num(ndsm, nan=0.0)
-sm = ndi.gaussian_filter(ndsm, 1.0)
 excl = list(all_fp_for_exclusion) + [cgeoms[k] for k in cgeoms if k[0] == 'candidate' and
        next(d for d in comp if d['id'] == k[1] and d['source'] == 'candidate')['class'] == 'candidate_building']
 excl += [p for k, p in cgeoms.items() if k[0] in ('osm', 'lod2')]            # all mapped footprints, incl. doubtful ones
-ex_poly = unary_union([p.buffer(1.5) for p in excl] + [ln.buffer(r['width'] / 2 + 0.3) for ln, r in road_lines])
+ex_poly = unary_union([p.buffer(1.5) for p in excl] + [ln.buffer(r['width'] / 2 + 0.3) for ln, r in road_lines] + [cpoly.buffer(3.0)])   # + construction site (cleared in the 2024 orto) + 3 m
 ex_mask = features.rasterize([(ex_poly, 1)], out_shape=nmt.shape, transform=T, fill=0, dtype='uint8', all_touched=True).astype(bool)
 inb = np.zeros(nmt.shape, bool)
 ra0, ca0 = int((T.f - EXT_N1) / -T.e), int((EXT_E0 - T.c) / T.a); ra1, ca1 = int((T.f - EXT_N0) / -T.e) + 1, int((EXT_E1 - T.c) / T.a) + 1
 inb[ra0:ra1, ca0:ca1] = True
-mx = (sm == ndi.maximum_filter(sm, size=3)) & (sm >= 3.0) & ~ex_mask & inb & (sm < 40)
-rr, cc = np.where(mx)
-tE = T.c + (cc + 0.5) * T.a; tN = T.f + (rr + 0.5) * T.e
-hh = ndi.maximum_filter(ndsm, size=3)[rr, cc]
-# crown radius: 8 rays, first sample below 50% of peak height (or < 2 m)
-ang = np.arange(8) * np.pi / 4; rad = np.zeros(len(rr))
-hit = np.full((len(rr), 8), 8.0)
-for k in range(1, 9):
-    for j, a_ in enumerate(ang):
-        v = ndi.map_coordinates(sm, [rr - k * math.sin(a_), cc + k * math.cos(a_)], order=1, mode='nearest')
-        below = (v < 0.5 * hh) | (v < 2.0)
-        hit[:, j] = np.where(below & (hit[:, j] == 8.0), k - 0.5, hit[:, j])
-crown = np.clip(hit.mean(1) + 0.3, 1.0, 7.0)
 osm_trees = []
 for e in common.load_osm():
     if e['type'] == 'node' and e.get('tags', {}).get('natural') == 'tree':
         E_, N_ = common.T_FWD.transform(e['lon'], e['lat'])
         if EXT_E0 <= E_ <= EXT_E1 and EXT_N0 <= N_ <= EXT_N1:
             hsm = float(sample_grid(ndsm, E_, N_)); osm_trees.append((E_, N_, max(hsm, 6.0), 2.5))
-cand = sorted(zip(tE, tN, hh, crown), key=lambda t: -t[2])
-raw_count = len(cand) + len(osm_trees)
-def thin(sp):
-    grid = {}; keep = []
-    for E_, N_, h_, r_ in osm_trees + cand:
-        gi, gj = int(E_ // sp), int(N_ // sp); ok = True
-        for di in (-1, 0, 1):
-            for dj in (-1, 0, 1):
-                for (e2, n2) in grid.get((gi + di, gj + dj), ()):
-                    if (e2 - E_) ** 2 + (n2 - N_) ** 2 < sp * sp: ok = False; break
-                if not ok: break
-            if not ok: break
-        if ok: grid.setdefault((gi, gj), []).append((E_, N_)); keep.append((E_, N_, h_, r_))
-    return keep
-sp = 3.0; keep = thin(sp)
-while len(keep) > 60000: sp += 0.25; keep = thin(sp)
-tr = np.array([[E_ - E0, terr(E_, N_) - H0, -(N_ - N0), h_, r_] for E_, N_, h_, r_ in keep], '<f4')
+# landuse=forest (ways + multipolygon relations; no leaf_type tags exist in the data) -> mild conifer prior
+def osm_forest_polys():
+    from shapely.ops import polygonize
+    out = []
+    for e in common.load_osm():
+        if e.get('tags', {}).get('landuse') != 'forest': continue
+        if e['type'] == 'way': out.append(common.osm_poly(e))
+        elif e['type'] == 'relation':
+            ll = lambda m: LineString(list(zip(*common.T_FWD.transform([q['lon'] for q in m['geometry']], [q['lat'] for q in m['geometry']]))))
+            outer = unary_union([ll(m) for m in e['members'] if m['role'] == 'outer' and len(m.get('geometry', [])) > 1])
+            pg = unary_union(list(polygonize(outer))) if not outer.is_empty else None
+            if pg is None or pg.is_empty: continue
+            inner = [Polygon(ll(m)) for m in e['members'] if m['role'] == 'inner' and len(m.get('geometry', [])) > 3]
+            out.append(pg.difference(unary_union(inner)) if inner else pg)
+    return [g for g in out if g is not None and not g.is_empty]
+forest_polys = osm_forest_polys()
+forest_mask = features.rasterize([(g, 1) for g in forest_polys], out_shape=nmt.shape, transform=T, fill=0, dtype='uint8').astype(bool)
+TR = treemod.detect_trees(ndsm, T, ~ex_mask & inb, orto=np.moveaxis(ORTO, 0, -1), orto_origin=(EXT_E0, EXT_N1), forest=forest_mask, osm_trees=osm_trees)
+tE, tN, th, tr_, tk = TR['E'], TR['N'], TR['h'], TR['r'], TR['kind']
+if os.environ.get('TREE_DEBUG'): np.save(os.environ['TREE_DEBUG'], np.c_[tE, tN, th, tr_, tk, TR['diag']['F']])
+assert not any(cpoly.buffer(3.0).contains(Point(a_, b_)) for a_, b_ in zip(tE, tN)), 'tree inside construction site + 3 m'
+tr = np.array([[E_ - E0, terr(E_, N_) - H0, -(N_ - N0), h_, r_, k_] for E_, N_, h_, r_, k_ in zip(tE, tN, th, tr_, tk)], '<f4')
 (OUT / 'trees.bin').write_bytes(tr.tobytes())
-STATS['trees'] = dict(count=len(tr), osm_nodes=len(osm_trees), maxima_before_thinning=raw_count, min_spacing=sp, mean_h=round(float(tr[:, 3].mean()), 1), mean_crown=round(float(tr[:, 4].mean()), 2))
+pp = np.c_[tE, tN]; d2 = cKDTree(pp).query(pp, 2)[0][:, 1]
+STATS['trees'] = dict(count=len(tr), by_kind=dict(deciduous=int((tk == 0).sum()), conifer=int((tk == 1).sum())), osm_nodes=len(osm_trees), min_spacing=round(float(d2.min()), 2),
+                      nn_spacing_median=round(float(np.median(d2)), 2), mean_h=round(float(tr[:, 3].mean()), 1), mean_crown=round(float(tr[:, 4].mean()), 2),
+                      mean_h_by_kind=[round(float(tr[tk == k, 3].mean()), 1) for k in (0, 1) if (tk == k).any()],
+                      mean_crown_by_kind=[round(float(tr[tk == k, 4].mean()), 2) for k in (0, 1) if (tk == k).any()],
+                      in_forest_polygons=int(TR['diag'].get('in_forest', 0)), conifer_in_forest=int(TR['diag'].get('conifer_in_forest', 0)), conifer_outside_forest=int(TR['diag'].get('conifer_outside', 0)), outside_forest=int(TR['diag'].get('outside', 0)), **{k: int(v) for k, v in TR['diag'].items() if k in ('raw_maxima', 'after_nms', 'gap_filled')},
+                      canopy_area_ha=round(float((ndsm[inb] > 3).sum() / 1e4), 1), crown_area_over_canopy=round(float(np.pi * (tr[:, 4] ** 2).sum() / (ndsm[inb] > 3).sum()), 2),
+                      construction_trees_removed_note='crown centres within site + 3 m are excluded')
 log('trees', STATS['trees'])
+
+# ============================================================ terrain textures (de-shadowed orto): low 2048, 2x2 native tiles, legacy 4096
+sun = json.load(open(WORK / 'sun.json')); SUN_AZ, SUN_EL = sun['az'], sun['el']
+S1m, G1m, _orto1m, _ = deshadow.load_1m()                    # NMPT / NMT on the 1 m grid aligned with the orto pixel grid
+assert _orto1m.shape == ORTO.shape[1:] + (3,) and np.array_equal(_orto1m[::997, ::991], np.moveaxis(ORTO, 0, -1)[::997, ::991])
+del _orto1m
+roof_mask = features.rasterize([(g.buffer(0.3), 1) for g in all_fp_for_exclusion + [cpoly]], out_shape=ORTO.shape[1:], transform=OTR, fill=0, dtype='uint8', all_touched=True).astype(bool)
+ORTO_DS = deshadow.deshadow(np.moveaxis(ORTO, 0, -1), S1m, G1m, SUN_AZ, SUN_EL, nofix_mask=roof_mask)
+del S1m, G1m
+Hf, Wf = ORTO_DS.shape[:2]; img = Image.fromarray(ORTO_DS)
+def save_jpg(im, name, q): im.save(OUT / name, quality=q, optimize=True); return im.size
+t_low = save_jpg(img.resize((2048, int(round(2048 * Hf / Wf))), Image.LANCZOS), 'terrain_ortho_2048.jpg', 82)
+t_leg = save_jpg(img.resize((4096, int(round(4096 * Hf / Wf))), Image.LANCZOS), 'terrain_ortho.jpg', 85)
+assert Hf % 2 == 0 and Wf % 2 == 0
+th_, tw_ = Hf // 2, Wf // 2; tiles = []
+for r_ in range(2):
+    for c_ in range(2):
+        nm = f'terrain_ortho_r{r_}c{c_}.jpg'; tiles.append(nm)
+        assert max(th_, tw_) <= 4096
+        save_jpg(Image.fromarray(np.ascontiguousarray(ORTO_DS[r_ * th_:(r_ + 1) * th_, c_ * tw_:(c_ + 1) * tw_])), nm, 85)   # exact crops of one pixel grid: seams are continuous
+STATS['textures'] = dict(low=t_low, legacy=t_leg, tile=(tw_, th_), sun=dict(az=SUN_AZ, el=SUN_EL), m_per_px=px)
+log('textures', STATS['textures'])
+del ORTO_DS, img
 
 # ============================================================ places, spawn, meta
 places = dict(addresses=[dict(label=lab, x=round(float(pt.x - E0), 2), z=round(float(-(pt.y - N0)), 2)) for lab, pt in addr_pts], places=[])
@@ -560,8 +647,9 @@ fx, fz = tx, -ty_; yaw = math.atan2(-fx, -fz)
 spawn = dict(x=round(float(rd['E'][ii] - E0), 2), z=round(float(-(rd['N'][ii] - N0)), 2), yaw=round(yaw, 4))
 meta = dict(origin=dict(E0=E0, N0=N0, H0=H0, crs='EPSG:2180'),
             bounds=dict(minX=int(x0), maxX=int(x0 + (cols - 1) * CELL), minZ=int(z0), maxZ=int(z0 + (rows - 1) * CELL)),
-            terrain=dict(heights='terrain_h.f32', cols=cols, rows=rows, cell=CELL, x0=int(x0), z0=int(z0), texture='terrain_ortho.jpg'),
-            spawn=spawn,
+            terrain=dict(heights='terrain_h.f32', cols=cols, rows=rows, cell=CELL, x0=int(x0), z0=int(z0), texture='terrain_ortho.jpg',
+                         textures=dict(low='terrain_ortho_2048.jpg', high=dict(cols=2, rows=2, files=tiles))),
+            spawn=spawn, trees=dict(stride=6),
             files=dict(buildings='buildings.glb', buildingsInfo='buildings.json', roads='roads.json', trees='trees.bin', places='places.json'),
             attribution='Dane: GUGiK (geoportal.gov.pl), © OpenStreetMap contributors',
             generated=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
@@ -576,6 +664,7 @@ STATS['ground_offset_lod2'] = dict(n=len(offs), base_minus_terrain_min=dict(min=
 STATS['buildings'] = dict(total=len(binfo), by_source=dict(collections.Counter(b['source'] for b in binfo)), wall_tris=walls.tris, roof_tris=roofs.tris,
                           roof_models_lidar=dict(fit_models), labelled=sum(b['label'] is not None for b in binfo))
 STATS['spawn'] = spawn
+STATS['overhangs'] = dict(OVH, eave_m=EAVE_OVH, gable_m=GABLE_OVH, lod2_extended_ids=OVH_IDS)
 STATS['candidates_included'] = CAND_IDS
 STATS['files'] = {p.name: p.stat().st_size for p in sorted(OUT.iterdir())}
 STATS['total_bytes'] = sum(STATS['files'].values())

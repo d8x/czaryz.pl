@@ -10,8 +10,33 @@ from matplotlib.patches import Polygon as MPoly
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 A = ROOT / 'public/assets'
 meta = json.load(open(A / 'meta.json')); bi = json.load(open(A / 'buildings.json')); roads = json.load(open(A / 'roads.json'))
-trees = np.fromfile(A / 'trees.bin', '<f4').reshape(-1, 5)
+stride = meta.get('trees', {}).get('stride', 5)
+trees = np.fromfile(A / 'trees.bin', '<f4').reshape(-1, stride)
 t = meta['terrain']; hg = np.fromfile(A / t['heights'], '<f4').reshape(t['rows'], t['cols'])
+# ---- v2 fields
+from PIL import Image
+assert meta['trees'] == {'stride': 6} and stride == 6, meta.get('trees')
+kinds = trees[:, 5]; assert set(np.unique(kinds)) <= {0.0, 1.0}
+print('trees', len(trees), 'deciduous', int((kinds == 0).sum()), 'conifer', int((kinds == 1).sum()), 'mean crown', trees[:, 4].mean().round(2))
+cs = [b for b in bi if b['source'] == 'construction'][0]
+from shapely.geometry import Polygon as SP, Point as SPt
+cz = SP(cs['footprint']).buffer(3.0)
+assert not any(cz.contains(SPt(x, z)) for x, z in trees[:, [0, 2]]), 'tree inside construction site + 3 m'
+tx = t['textures']; W_ = (t['cols'] - 1) * t['cell']; H_ = (t['rows'] - 1) * t['cell']
+low = Image.open(A / tx['low']); assert max(low.size) <= 2048, low.size
+assert abs(low.size[0] / low.size[1] - W_ / H_) < 2e-3
+hi = tx['high']; tiles = [np.asarray(Image.open(A / f)) for f in hi['files']]; assert len(tiles) == hi['cols'] * hi['rows'] == 4
+assert all(max(x.shape[:2]) <= 4096 for x in tiles) and len({x.shape for x in tiles}) == 1
+th, tw = tiles[0].shape[:2]; print('tiles', tw, 'x', th, 'px -> %.4f x %.4f m/px' % (W_ / hi['cols'] / tw, H_ / hi['rows'] / th), 'low', low.size)
+assert abs(W_ / 2 / tw - H_ / 2 / th) < 1e-6, 'tiles are not square-pixel'
+seam_v = np.abs(tiles[0][:, -1].astype(float) - tiles[1][:, 0].astype(float)).mean(); in_v = np.abs(tiles[0][:, -1].astype(float) - tiles[0][:, -2].astype(float)).mean()
+seam_h = np.abs(tiles[0][-1].astype(float) - tiles[2][0].astype(float)).mean(); in_h = np.abs(tiles[0][-1].astype(float) - tiles[0][-2].astype(float)).mean()
+print('seam step across tiles (mean |dI|): vertical %.2f (inside %.2f), horizontal %.2f (inside %.2f)' % (seam_v, in_v, seam_h, in_h))
+assert seam_v < 1.5 * in_v + 1 and seam_h < 1.5 * in_h + 1, 'visible tile seam'
+# low-res == downsampled tiles (same extent)
+full = np.vstack([np.hstack(tiles[:2]), np.hstack(tiles[2:])]); lo2 = np.asarray(Image.fromarray(full).resize(low.size, Image.BILINEAR)).astype(float)
+print('mean |low - tiles(downsampled)| = %.2f' % np.abs(lo2 - np.asarray(low).astype(float)).mean())
+import os; tot = sum(os.path.getsize(A / f) for f in os.listdir(A)); print('public/assets total %.2f MB' % (tot / 1e6))
 # ---- GLB read-back
 g, js = glbwrite.read_glb(A / 'buildings.glb')
 for name in ('walls', 'roofs'):
@@ -24,6 +49,15 @@ for name in ('walls', 'roofs'):
     b = at['_BUILDING']; assert b.min() >= 0 and b.max() < len(bi) and (b == np.round(b)).all()
     print(name, 'verts', n, 'tris', len(idx) // 3, 'attrs', list(at), 'buildings referenced', len(np.unique(b)),
           '_FACADE=1 share %.2f' % at['_FACADE'].mean() if name == 'walls' else '')
+# roofs of lidar-fitted buildings must extend past the footprint (eave overhang) but stay within +0.7 m
+rp = g['roofs']['attrs']['POSITION']; rb = g['roofs']['attrs']['_BUILDING'].astype(int)
+ovh = {}
+for b in bi:
+    if b['source'] not in ('osm_lidar', 'lidar'): continue
+    P_ = rp[rb == b['i']][:, [0, 2]]; fpp = SP(b['footprint']); from shapely.geometry import MultiPoint
+    hull = MultiPoint([tuple(q) for q in P_]).convex_hull; ovh[b['i']] = (hull.difference(fpp).buffer(-1e-3).area > 0.01, max(fpp.distance(SPt(*q)) for q in P_))
+print('lidar roofs with overhang beyond footprint:', sum(v[0] for v in ovh.values()), 'of', len(ovh), '; max outline offset %.2f m' % max(v[1] for v in ovh.values()))
+assert max(v[1] for v in ovh.values()) < 1.2
 print('accessor names sample:', [a['name'] for a in js['accessors']][:6])
 print('buildings with walls', len(np.unique(g['walls']['attrs']['_BUILDING'])), 'with roofs', len(np.unique(g['roofs']['attrs']['_BUILDING'])), 'of', len(bi))
 # ---- top-down
@@ -35,11 +69,11 @@ def topdown(ax, xl, zl, tree_step):
         p = np.array(r['pts']); ax.plot(p[:, 0], p[:, 2], color='#ffd400', lw=max(r['width'] / 4, .6), alpha=.8)
     col = {'lod2': '#ff3030', 'osm_lidar': '#20e0ff', 'lidar': '#ff00ff', 'construction': '#ffffff'}
     for b in bi: ax.add_patch(MPoly(np.array(b['footprint']), closed=True, fill=False, ec=col[b['source']], lw=1.0))
-    s = trees[::tree_step]; ax.scatter(s[:, 0], s[:, 2], s=s[:, 4] ** 2 * .6, c='#00ff40', alpha=.5, lw=0)
+    s = trees[::tree_step]; ax.scatter(s[:, 0], s[:, 2], s=s[:, 4] ** 2 * .6, c=np.where(s[:, 5] == 1, '#0090ff', '#00ff40'), alpha=.5, lw=0)
     ax.set_xlim(*xl); ax.set_ylim(zl[1], zl[0]); ax.set_aspect('equal')
 fig, axs = plt.subplots(1, 2, figsize=(26, 12), gridspec_kw=dict(width_ratios=[1366, 500]))
 topdown(axs[0], (t['x0'], x1), (t['z0'], z1), 4); topdown(axs[1], (-180, 120), (-120, 180), 1)
-axs[0].set_title('whole terrain: orto + roads (yellow) + footprints (red LoD2, cyan osm_lidar, magenta lidar, white construction) + 1/4 trees')
+axs[0].set_title('whole terrain: orto + roads (yellow) + footprints (red LoD2, cyan osm_lidar, magenta lidar, white construction) + 1/4 trees (green deciduous, blue conifer)')
 axs[1].set_title('zoom around centre (all trees)')
 plt.tight_layout(); plt.savefig(PREVIEW / 'assets_check.png', dpi=80); plt.close()
 # ---- 3D render around the village centre

@@ -10,12 +10,53 @@
   "max_seg_m": 4.0
  },
  "trees": {
-  "count": 4214,
+  "count": 8758,
+  "by_kind": {
+   "deciduous": 2078,
+   "conifer": 6680
+  },
   "osm_nodes": 0,
-  "maxima_before_thinning": 4335,
-  "min_spacing": 3.0,
-  "mean_h": 16.8,
-  "mean_crown": 6.24
+  "min_spacing": 2.0,
+  "nn_spacing_median": 3.61,
+  "mean_h": 16.5,
+  "mean_crown": 3.25,
+  "mean_h_by_kind": [
+   13.1,
+   17.6
+  ],
+  "mean_crown_by_kind": [
+   3.19,
+   3.27
+  ],
+  "in_forest_polygons": 6092,
+  "conifer_in_forest": 5328,
+  "conifer_outside_forest": 1352,
+  "outside_forest": 2666,
+  "raw_maxima": 6312,
+  "after_nms": 6187,
+  "gap_filled": 2571,
+  "canopy_area_ha": 29.7,
+  "crown_area_over_canopy": 1.03,
+  "construction_trees_removed_note": "crown centres within site + 3 m are excluded"
+ },
+ "textures": {
+  "low": [
+   2048,
+   1796
+  ],
+  "legacy": [
+   4096,
+   3592
+  ],
+  "tile": [
+   2732,
+   2396
+  ],
+  "sun": {
+   "az": 113,
+   "el": 47
+  },
+  "m_per_px": 0.25
  },
  "lod2_roof_max_minus_lidar_p98": {
   "median": -0.2,
@@ -47,7 +88,7 @@
    "construction": 1
   },
   "wall_tris": 2697,
-  "roof_tris": 1184,
+  "roof_tris": 1529,
   "roof_models_lidar": {
    "gable": 14,
    "hipped": 1,
@@ -61,6 +102,70 @@
   "z": 20.68,
   "yaw": 1.2335
  },
+ "overhangs": {
+  "lod2_extended": 50,
+  "lod2_unchanged:eave_not_horizontal_or_roof_flat": 24,
+  "lod2_unchanged:not_2_faces_or_has_holes": 51,
+  "lod2_unchanged:face_not_a_quad": 13,
+  "lod2_unchanged:faces_differ_in_ridge_height": 1,
+  "lod2_unchanged:neighbour_in_the_way": 22,
+  "lod2_unchanged:ridge_not_horizontal": 2,
+  "lidar": 43,
+  "eave_m": 0.4,
+  "gable_m": 0.3,
+  "lod2_extended_ids": [
+   "2C9F3755-98FA-3750-E053-CA2BA8C03E88",
+   "2C9F3755-98FB-3750-E053-CA2BA8C03E88",
+   "2C9F3755-99CC-3750-E053-CA2BA8C03E88",
+   "2C9F3755-99CE-3750-E053-CA2BA8C03E88",
+   "2C9F3755-99CF-3750-E053-CA2BA8C03E88",
+   "2C9F3755-9A9D-3750-E053-CA2BA8C03E88",
+   "2C9F3755-9F17-3750-E053-CA2BA8C03E88",
+   "2C9F3755-9F1C-3750-E053-CA2BA8C03E88",
+   "2C9F3755-9FEB-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A0B6-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A0BC-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A189-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A18A-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A526-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A528-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A95E-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A95F-3750-E053-CA2BA8C03E88",
+   "2C9F3755-A962-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AA13-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AA2C-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAE1-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAED-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAF6-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAFA-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAFC-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAFD-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAFE-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AAFF-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ABAC-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ABB2-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ABB7-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ABC9-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ABCA-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ABCD-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ABCF-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AC7E-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AC81-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AC88-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AC8D-3750-E053-CA2BA8C03E88",
+   "2C9F3755-ACA1-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AD47-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AD55-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AD57-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AD6B-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AD6C-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AD6D-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AD72-3750-E053-CA2BA8C03E88",
+   "2C9F3755-AE1B-3750-E053-CA2BA8C03E88",
+   "2C9F3755-BABA-3750-E053-CA2BA8C03E88",
+   "2C9F3755-BABB-3750-E053-CA2BA8C03E88"
+  ]
+ },
  "candidates_included": [
   "cand63",
   "cand300",
@@ -68,14 +173,19 @@
   "cand287"
  ],
  "files": {
-  "buildings.glb": 346996,
+  "buildings.glb": 367692,
   "buildings.json": 51318,
-  "meta.json": 661,
+  "meta.json": 940,
   "places.json": 3041,
   "roads.json": 35482,
   "terrain_h.f32": 1641600,
-  "terrain_ortho.jpg": 2987690,
-  "trees.bin": 84280
+  "terrain_ortho.jpg": 3008076,
+  "terrain_ortho_2048.jpg": 728292,
+  "terrain_ortho_r0c0.jpg": 1389349,
+  "terrain_ortho_r0c1.jpg": 1291891,
+  "terrain_ortho_r1c0.jpg": 1308074,
+  "terrain_ortho_r1c1.jpg": 1318252,
+  "trees.bin": 210192
  },
- "total_bytes": 5151068
+ "total_bytes": 11354199
 }
