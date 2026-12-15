@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "mock": "node scripts/mock-assets.mjs"
+    "mock": "node scripts/mock-assets.mjs",
+    "build:pages": "node scripts/build-pages.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
@@ -17,6 +18,7 @@
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
     "playwright": "^1.66.0",
+    "staticrypt": "^3.5.4",
     "typescript": "^7.0.2",
     "vite": "^8.4.3"
   }
