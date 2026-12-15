@@ -1,0 +1,244 @@
+// Roadside props from public/assets/props.json: concrete LV poles (+ lamp arms), sagging wires, road signs, ground PV arrays,
+// BDOT shrines and bus stops. low quality: no wires, simple materials.
+import * as THREE from 'three';
+import type { Props } from './assets';
+import type { Quality } from './quality';
+
+interface Height { at(x: number, z: number): number }
+
+const POLE_H = 9.0;
+const ARM_Y = 8.55;               // conductor height above the pole base
+const OFFS = [-0.72, -0.24, 0.24, 0.72];
+
+function mat(q: Quality, opts: THREE.MeshStandardMaterialParameters): THREE.Material {
+  return q.level === 'low' ? new THREE.MeshLambertMaterial({ color: opts.color, emissive: opts.emissive, map: opts.map, vertexColors: opts.vertexColors, side: opts.side }) : new THREE.MeshStandardMaterial(opts);
+}
+
+function canvasTex(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  draw(cv.getContext('2d')!);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+const FONT = '"DejaVu Sans", "Liberation Sans", Arial, Helvetica, sans-serif';
+
+function speedSign(text: string): THREE.Texture {
+  return canvasTex(256, 256, (c) => {
+    c.clearRect(0, 0, 256, 256);
+    c.fillStyle = '#c4161c'; c.beginPath(); c.arc(128, 128, 126, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#ffffff'; c.beginPath(); c.arc(128, 128, 92, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#111'; c.font = `bold 110px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 128, 138);
+  });
+}
+function boardSign(lines: string[], arrow: string | undefined, bg: string): THREE.Texture {
+  return canvasTex(512, 160, (c) => {
+    c.fillStyle = bg; c.fillRect(0, 0, 512, 160);
+    c.strokeStyle = '#ffffff'; c.lineWidth = 6; c.strokeRect(6, 6, 500, 148);
+    c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    let size = 64;
+    const room = arrow ? 400 : 470;
+    for (const l of lines) { c.font = `bold ${size}px ${FONT}`; while (c.measureText(l).width > room && size > 20) { size -= 4; c.font = `bold ${size}px ${FONT}`; } }
+    lines.forEach((l, i) => c.fillText(l, arrow ? 280 : 256, 80 + (i - (lines.length - 1) / 2) * size * 1.15));
+    if (arrow) {   // white arrow pointing left
+      c.beginPath(); c.moveTo(30, 80); c.lineTo(80, 40); c.lineTo(80, 64); c.lineTo(120, 64); c.lineTo(120, 96); c.lineTo(80, 96); c.lineTo(80, 120); c.closePath(); c.fill();
+    }
+  });
+}
+
+/** geometry merged from boxes with vertex colours (shrine, bus stop) */
+class Soup {
+  pos: number[] = []; col: number[] = []; idx: number[] = [];
+  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, hex: number) {
+    const c = new THREE.Color(hex);
+    const o = this.pos.length / 3;
+    for (const [sx, sy, sz] of [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]) {
+      this.pos.push(cx + sx * hx, cy + sy * hy, cz + sz * hz); this.col.push(c.r, c.g, c.b);
+    }
+    for (const f of [[0, 2, 1, 0, 3, 2], [4, 5, 6, 4, 6, 7], [0, 4, 7, 0, 7, 3], [1, 2, 6, 1, 6, 5], [3, 7, 6, 3, 6, 2], [0, 1, 5, 0, 5, 4]]) for (const k of f) this.idx.push(o + k);
+  }
+  geometry(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setIndex(this.idx);
+    g.computeVertexNormals();
+    return g;
+  }
+}
+
+export function buildProps(p: Props, hm: Height, q: Quality): THREE.Group {
+  const group = new THREE.Group(); group.name = 'props';
+  const low = q.level === 'low';
+  const shadow = !low;
+
+  // ---------------- poles: tapered concrete, 9 m; head = cross-arm + 4 insulators
+  if (p.poles.length) {
+    const pole = new THREE.CylinderGeometry(0.1, 0.17, POLE_H + 0.4, 8); pole.translate(0, (POLE_H + 0.4) / 2 - 0.4, 0);
+    const poles = new THREE.InstancedMesh(pole, mat(q, { color: 0xc9c6bd, emissive: 0x24241f, roughness: 0.95 }), p.poles.length);
+    const head = new THREE.BoxGeometry(1.9, 0.09, 0.09); head.translate(0, ARM_Y - 0.12, 0);       // cross-arm along local x
+    const insG: THREE.BufferGeometry[] = [];
+    for (const ox of OFFS) { const g = new THREE.CylinderGeometry(0.03, 0.045, 0.16, 6); g.translate(ox, ARM_Y - 0.02, 0); insG.push(g); }
+    const heads = new THREE.InstancedMesh(head, mat(q, { color: 0x6d7074, emissive: 0x1a1b1c, roughness: 0.7 }), p.poles.length);
+    const ins = insG.map((g) => new THREE.InstancedMesh(g, mat(q, { color: 0x5c3a24, roughness: 0.6 }), p.poles.length));
+    const M = new THREE.Matrix4(), Qn = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
+    p.poles.forEach((o, i) => {
+      Qn.setFromAxisAngle(UP, Math.atan2(-o.dz, o.dx));        // local +x (cross-arm) along the direction towards the road
+      P.set(o.x, hm.at(o.x, o.z), o.z);
+      M.compose(P, Qn, S);
+      poles.setMatrixAt(i, M); heads.setMatrixAt(i, M); for (const m of ins) m.setMatrixAt(i, M);
+    });
+    for (const m of [poles, heads, ...ins]) { m.castShadow = shadow; m.frustumCulled = false; group.add(m); }
+    // street lamps: arm (tilted 8 deg up) pointing at the road + luminaire head
+    const lamps = p.poles.filter((o) => o.lamp);
+    if (lamps.length) {
+      const sg = new Soup();
+      sg.box(0.8, ARM_Y + 0.2, 0, 0.8, 0.03, 0.03, 0x55585b);
+      sg.box(1.55, ARM_Y + 0.12, 0, 0.3, 0.06, 0.13, 0x3d4043);
+      sg.box(1.55, ARM_Y + 0.05, 0, 0.24, 0.015, 0.1, 0xe9e4c8);
+      const lm = new THREE.InstancedMesh(sg.geometry(), mat(q, { vertexColors: true, roughness: 0.6 }), lamps.length);
+      lamps.forEach((o, i) => {
+        Qn.setFromAxisAngle(UP, Math.atan2(-o.dz, o.dx));
+        P.set(o.x, hm.at(o.x, o.z), o.z);
+        M.compose(P, Qn, S); lm.setMatrixAt(i, M);
+      });
+      lm.castShadow = shadow; lm.frustumCulled = false; group.add(lm);
+    }
+    // ---------------- wires: 4 catenary conductors per span (medium / high only)
+    if (!low && p.wires.length) {
+      const pts: number[] = [];
+      const SEG = 12;
+      for (const [a, b] of p.wires) {
+        const A = p.poles[a], B = p.poles[b];
+        if (!A || !B) continue;
+        const ya = hm.at(A.x, A.z) + ARM_Y, yb = hm.at(B.x, B.z) + ARM_Y;
+        const span = Math.hypot(B.x - A.x, B.z - A.z), sag = 0.0007 * span * span;
+        const att = (o: typeof A, ox: number, y: number) => [o.x + o.dx * ox, y, o.z + o.dz * ox];
+        OFFS.forEach((ox, k) => {
+          const pa = att(A, ox, ya), pb = att(B, ox * (A.dx * B.dx + A.dz * B.dz >= 0 ? 1 : -1), yb);
+          // slightly different sag per conductor so the four do not overlap perfectly
+          const sg = sag * (0.92 + 0.05 * k);
+          let prev: number[] | null = null;
+          for (let s = 0; s <= SEG; s++) {
+            const t = s / SEG;
+            const cur = [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t - sg * 4 * t * (1 - t), pa[2] + (pb[2] - pa[2]) * t];
+            if (prev) pts.push(prev[0], prev[1], prev[2], cur[0], cur[1], cur[2]);
+            prev = cur;
+          }
+        });
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const wires = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x1d1f22 }));
+      wires.frustumCulled = false; wires.name = 'wires';
+      group.add(wires);
+    }
+  }
+
+  // ---------------- signs
+  const postMat = mat(q, { color: 0xb4b7ba, emissive: 0x202122, roughness: 0.6, metalness: 0.1 });
+  const post = (x: number, z: number, h: number) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, h + 0.3, 6), postMat);
+    m.position.set(x, hm.at(x, z) + (h - 0.3) / 2, z); m.castShadow = shadow; return m;
+  };
+  for (const s of p.signs) {
+    const g = new THREE.Group();
+    const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);                    // face normal
+    const rx = fz, rz = -fx;                                              // across the board
+    const gy = hm.at(s.x, s.z);
+    if (s.kind === 'speed') {
+      g.add(post(s.x, s.z, 2.3));
+      const face = new THREE.Mesh(new THREE.CircleGeometry(0.34, 24), new THREE.MeshBasicMaterial({ map: speedSign(s.text), transparent: true, alphaTest: 0.5, side: THREE.FrontSide }));
+      face.position.set(s.x + fx * 0.045, gy + 2.0, s.z + fz * 0.045); face.rotation.y = s.yaw;
+      const back = new THREE.Mesh(new THREE.CircleGeometry(0.34, 24), new THREE.MeshBasicMaterial({ color: 0x9a9da0, side: THREE.BackSide }));
+      back.position.set(s.x + fx * 0.04, gy + 2.0, s.z + fz * 0.04); back.rotation.y = s.yaw;
+      g.add(face, back);
+    } else {
+      const wide = s.kind === 'village' ? 1.0 : 1.5, tall = s.kind === 'village' ? 0.33 : 0.46;
+      const lines = s.kind === 'village' ? [s.text] : s.text.split(' / ');
+      const bg = '#1c6b3a';
+      const half = wide / 2 - 0.12;
+      g.add(post(s.x + rx * half, s.z + rz * half, 2.6), post(s.x - rx * half, s.z - rz * half, 2.6));
+      const tx = boardSign(lines, s.arrow, bg);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(wide, tall), new THREE.MeshBasicMaterial({ map: tx, side: THREE.FrontSide }));
+      face.position.set(s.x + fx * 0.05, gy + 2.25, s.z + fz * 0.05); face.rotation.y = s.yaw;
+      const back = new THREE.Mesh(new THREE.PlaneGeometry(wide, tall), new THREE.MeshBasicMaterial({ color: 0x8a8d90, side: THREE.BackSide }));
+      back.position.set(s.x + fx * 0.045, gy + 2.25, s.z + fz * 0.045); back.rotation.y = s.yaw;
+      g.add(face, back);
+    }
+    group.add(g);
+  }
+
+  // ---------------- ground PV arrays: tilted dark-blue modules on a steel frame, facing south (+z)
+  if (p.pv.length) {
+    const total = p.pv.reduce((n, a) => n + a.cols * a.rows, 0);
+    const panel = new THREE.BoxGeometry(1.0, 0.04, 1.65);
+    const modTex = canvasTex(64, 128, (c) => {
+      c.fillStyle = '#1a2a4d'; c.fillRect(0, 0, 64, 128); c.strokeStyle = '#8fa0c0'; c.lineWidth = 1.2;
+      for (let i = 1; i < 6; i++) { c.beginPath(); c.moveTo(i * 64 / 6, 0); c.lineTo(i * 64 / 6, 128); c.stroke(); }
+      for (let i = 1; i < 10; i++) { c.beginPath(); c.moveTo(0, i * 12.8); c.lineTo(64, i * 12.8); c.stroke(); }
+    });
+    const pm = new THREE.InstancedMesh(panel, mat(q, { map: modTex, roughness: 0.35, metalness: 0.3 }), total);
+    const legs = new Soup();
+    const M = new THREE.Matrix4(), Qn = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), E = new THREE.Euler();
+    let n = 0;
+    const tilt = THREE.MathUtils.degToRad(30);
+    for (const a of p.pv) {
+      const rowD = 2.6;
+      for (let r = 0; r < a.rows; r++) {
+        for (let c = 0; c < a.cols; c++) {
+          const lx = (c - (a.cols - 1) / 2) * 1.04, lz = (r - (a.rows - 1) / 2) * rowD;
+          const cs = Math.cos(a.yaw), sn = Math.sin(a.yaw);
+          const wx = a.x + lx * cs + lz * sn, wz = a.z - lx * sn + lz * cs;
+          // module low edge to the south (+z): rotate about x so the +y normal tips towards +z
+          E.set(tilt, a.yaw, 0, 'YXZ'); Qn.setFromEuler(E);
+          P.set(wx, hm.at(wx, wz) + 0.45 + Math.sin(tilt) * 0.82, wz);
+          M.compose(P, Qn, S); pm.setMatrixAt(n++, M);
+        }
+      }
+    }
+    pm.castShadow = shadow; pm.frustumCulled = false; group.add(pm);
+    for (const a of p.pv) {
+      const cs = Math.cos(a.yaw), sn = Math.sin(a.yaw);
+      for (let r = 0; r < a.rows; r++) {
+        const lz = (r - (a.rows - 1) / 2) * 2.6;
+        for (let c = 0; c <= a.cols; c += Math.max(1, Math.floor(a.cols / 2))) {
+          const lx = (c - a.cols / 2) * 1.04;
+          const wx = a.x + lx * cs + lz * sn, wz = a.z - lx * sn + lz * cs;
+          const gy = hm.at(wx, wz);
+          legs.box(wx, gy + 0.35, wz, 0.03, 0.4, 0.03, 0x9aa0a4);
+        }
+      }
+    }
+    if (legs.idx.length) { const lm = new THREE.Mesh(legs.geometry(), mat(q, { vertexColors: true, roughness: 0.5, metalness: 0.4 })); lm.frustumCulled = false; group.add(lm); }
+  }
+
+  // ---------------- BDOT shrines (roadside cross / figure on a plinth) and bus stops (shelter)
+  const place = (g: THREE.Object3D, o: { x: number; z: number; yaw: number }) => { g.position.set(o.x, hm.at(o.x, o.z), o.z); g.rotation.y = o.yaw; g.traverse((m) => { m.castShadow = shadow; }); group.add(g); };
+  if (p.shrines.length) {
+    const sg = new Soup();
+    sg.box(0, 0.45, 0, 0.5, 0.45, 0.5, 0xb4aea4);            // plinth
+    sg.box(0, 1.35, 0, 0.4, 0.45, 0.4, 0xd8d3c8);            // body
+    sg.box(0, 1.85, 0.0, 0.3, 0.05, 0.3, 0x6b4a3a);          // small roof
+    sg.box(0, 2.0, 0.0, 0.18, 0.1, 0.18, 0x6b4a3a);
+    sg.box(0, 2.45, 0, 0.04, 0.35, 0.04, 0x2e2a26);          // cross
+    sg.box(0, 2.6, 0, 0.17, 0.04, 0.04, 0x2e2a26);
+    const geo = sg.geometry();
+    const m = mat(q, { vertexColors: true, roughness: 0.9 });
+    for (const s of p.shrines) place(new THREE.Mesh(geo, m), s);
+  }
+  if (p.busStops.length) {
+    const sg = new Soup();
+    for (const x of [-1.5, 1.5]) for (const z of [-0.6, 0.6]) sg.box(x, 1.2, z, 0.04, 1.2, 0.04, 0x3d4a58);
+    sg.box(0, 2.45, 0, 1.7, 0.05, 0.8, 0x2f3b47);            // roof
+    sg.box(0, 1.3, -0.6, 1.45, 1.0, 0.02, 0x9fb5c4);          // back panel (glazing)
+    sg.box(0, 0.5, -0.4, 1.2, 0.04, 0.2, 0x7a5a3a);          // bench
+    sg.box(0, 0.25, -0.4, 1.1, 0.25, 0.03, 0x3d4a58);
+    sg.box(2.0, 1.6, 0.9, 0.02, 0.35, 0.02, 0x3d4a58);       // sign post + plate
+    sg.box(2.0, 2.2, 0.9, 0.3, 0.3, 0.015, 0xf2c200);
+    const geo = sg.geometry();
+    const m = mat(q, { vertexColors: true, roughness: 0.7, metalness: 0.2 });
+    for (const s of p.busStops) place(new THREE.Mesh(geo, m), s);
+  }
+  return group;
+}
+

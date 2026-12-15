@@ -665,6 +665,14 @@ json.dump(meta, open(OUT / 'meta.json', 'w'), ensure_ascii=False, indent=1)
 STATS['bdot'] = dict(bd_stats, spawn_info=sp_info)
 log('bdot', STATS['bdot'])
 
+# ============================================================ v4: street-level survey (private notes in data/survey, only derived attributes are written): look, fences.json, props.json
+import survey
+if survey.SURVEY.exists():
+    STATS['survey'] = survey.apply(OUT, E0, N0)
+    log('survey', STATS['survey'])
+else:
+    log('data/survey/streetview.json missing: v4 survey layer skipped (game falls back to the v3 look)')
+
 # ============================================================ stats
 o = np.array([[a[1], a[2], a[3]] for a in offs])
 STATS['lod2_roof_max_minus_lidar_p98'] = dict(median=round(float(np.median(roof_vs_lidar)), 2), p10=round(float(np.percentile(roof_vs_lidar, 10)), 2), p90=round(float(np.percentile(roof_vs_lidar, 90)), 2))

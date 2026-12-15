@@ -4,6 +4,8 @@ import { Heightmap, buildTerrain } from './terrain';
 import { buildBuildings } from './buildings';
 import { buildRoads } from './roads';
 import { buildTrees } from './trees';
+import { buildFences } from './fences';
+import { buildProps } from './props';
 import { Collision } from './collision';
 import { buildEnv } from './env';
 import { Player } from './player';
@@ -61,8 +63,11 @@ async function main() {
   const terrain = buildTerrain(assets, renderer, quality);
   scene.add(terrain);
   scene.add(buildRoads(assets.roads, hm, quality));
-  const b = await buildBuildings(assets.glb, assets.buildings, quality, hm);
+  const b = await buildBuildings(assets.glb, assets.buildings, quality, hm, assets.roads);
   scene.add(b.group);
+  const fencesGroup = buildFences(assets.fences, hm, quality);
+  if (fencesGroup) scene.add(fencesGroup);
+  if (assets.props) scene.add(buildProps(assets.props, hm, quality));
   scene.add(buildTrees(assets.trees, meta, quality));
   await terrain.userData.ready;
 

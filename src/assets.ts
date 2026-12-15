@@ -4,12 +4,32 @@ export interface Meta {
   terrain: { heights: string; cols: number; rows: number; cell: number; x0: number; z0: number; texture: string;
     textures?: { low?: string; high?: { cols: number; rows: number; files: string[] } } };
   spawn: { x: number; z: number; yaw: number };
-  files: { buildings: string; buildingsInfo: string; roads: string; trees: string; places: string };
+  files: { buildings: string; buildingsInfo: string; roads: string; trees: string; places: string; fences?: string; props?: string };
   attribution: string;
+}
+type RGB = [number, number, number];
+/** v4 street-level survey, derived attributes only (tools/survey.py). `d: 1` = sampled defaults for an un-surveyed building (wall / roof only). */
+export interface Look {
+  d?: 1;
+  wall?: { mat: string; rgb: RGB; accent?: RGB; plinthRgb?: RGB };
+  roof?: { mat: string; rgb: RGB; chimneys?: number; solar?: boolean };
+  frames?: RGB; door?: 'left' | 'center' | 'right' | 'side' | 'none'; windows?: number[]; gableToRoad?: boolean; storeys?: number;
+  extras?: { porch?: 1; balcony?: 1; roofWindows?: 1; ivy?: 1 };
+  fence?: { type: string; rgb?: RGB; h?: number; along?: string; len?: number; gate?: boolean };
+}
+export interface FenceLine { i: number; type: string; h: number; rgb: RGB; src: string; pts: [number, number][] }
+export interface Props {
+  poles: { x: number; z: number; lamp: number; dx: number; dz: number }[];
+  wires: [number, number][];
+  signs: { kind: string; text: string; arrow?: string; x: number; z: number; yaw: number }[];
+  pv: { x: number; z: number; yaw: number; cols: number; rows: number; big: number }[];
+  shrines: { x: number; z: number; yaw: number }[];
+  busStops: { x: number; z: number; yaw: number }[];
 }
 export interface BuildingInfo {
   i: number; id: string; source: string; footprint: [number, number][];
   ground: number; eave: number; ridge: number; area: number; roofRGB: [number, number, number]; label: string | null;
+  look?: Look;
   func?: string; funcPl?: string; floors?: number | null; name?: string | null; // optional BDOT enrichment
 }
 export interface Road { type: string; width: number; name: string | null; surface?: 'asphalt' | 'gravel' | 'dirt' | string; pts: [number, number, number][] }
@@ -26,6 +46,8 @@ export interface Assets {
   roads: Road[];
   trees: Float32Array;
   places: Places;
+  fences: FenceLine[];
+  props: Props | null;
 }
 
 async function fetchBytes(url: string, onProgress: (f: number) => void): Promise<ArrayBuffer> {
@@ -104,8 +126,15 @@ export async function loadAssets(baseName: string, onProgress: (f: number, label
     jsonOf<Places>(meta.files.places, 'small'),
   ]);
   const orthoTiles = await tilesP;
+  // v4 layers are optional: a missing / broken file only drops fences, poles and signs
+  const optJson = async <T>(name: string | undefined): Promise<T | null> => {
+    if (!name) return null;
+    try { return JSON.parse(new TextDecoder().decode(await fetchBytes(base + name, () => {}))) as T; } catch (e) { console.warn(name + ' unavailable', e); return null; }
+  };
+  const fencesFile = await optJson<{ fences: FenceLine[] }>(meta.files.fences);
+  const props = await optJson<Props>(meta.files.props);
   onProgress(1, 'Gotowe');
   const heights = new Float32Array(hbuf);
   if (heights.length !== meta.terrain.cols * meta.terrain.rows) throw new Error('terrain_h.f32: nieprawidłowy rozmiar');
-  return { base, meta, heights, ortho, orthoTiles, glb, buildings, roads, trees: new Float32Array(tbuf), places };
+  return { base, meta, heights, ortho, orthoTiles, glb, buildings, roads, trees: new Float32Array(tbuf), places, fences: fencesFile?.fences ?? [], props };
 }

@@ -22,6 +22,56 @@ cs = [b for b in bi if b['source'] == 'construction'][0]
 from shapely.geometry import Polygon as SP, Point as SPt
 cz = SP(cs['footprint']).buffer(3.0)
 assert not any(cz.contains(SPt(x, z)) for x, z in trees[:, [0, 2]]), 'tree inside construction site + 3 m'
+# ---- v4 fields: survey look, fences.json, props.json
+import re as _re
+from shapely.geometry import LineString as SLine
+WALL_M = {'plaster', 'baranek', 'brick_red', 'silicate', 'block', 'concrete', 'wood', 'siding'}
+ROOF_M = {'blachodachowka', 'trapez', 'ceramic', 'concrete_tile', 'eternit', 'papa', 'shingle'}
+FENCE_T = {'concrete_openwork', 'metal_panel', 'metal_pickets', 'mesh', 'wood', 'brick', 'none'}
+DOORS = {'left', 'center', 'right', 'side', 'none'}
+rgb_ok = lambda c: len(c) == 3 and all(isinstance(v, int) and 0 <= v <= 255 for v in c)
+n_look = n_sv = 0
+for b in bi:
+    L = b.get('look')
+    if L is None: continue
+    n_look += 1; n_sv += 'd' not in L
+    assert set(L) <= {'d', 'wall', 'roof', 'frames', 'door', 'windows', 'gableToRoad', 'storeys', 'extras', 'fence'}, (b['i'], list(L))
+    if 'wall' in L: assert L['wall']['mat'] in WALL_M and rgb_ok(L['wall']['rgb']), (b['i'], L['wall'])
+    if 'roof' in L: assert L['roof']['mat'] in ROOF_M and rgb_ok(L['roof']['rgb']), (b['i'], L['roof'])
+    if 'door' in L: assert L['door'] in DOORS
+    if 'fence' in L: assert L['fence']['type'] in FENCE_T
+    # no free text anywhere in a look
+    def _strs(o):
+        if isinstance(o, str): yield o
+        elif isinstance(o, dict):
+            for v in o.values(): yield from _strs(v)
+        elif isinstance(o, list):
+            for v in o: yield from _strs(v)
+    assert all(len(x) < 20 and _re.fullmatch(r'[a-z_]+', x) for x in _strs(L)), (b['i'], L)
+print('buildings with look', n_look, '(surveyed %d, sampled defaults %d) of %d' % (n_sv, n_look - n_sv, len(bi)))
+assert n_sv == 64 and sum(1 for b in bi if b['source'] != 'construction') == n_look
+fj = json.load(open(A / 'fences.json'))['fences']; pj = json.load(open(A / 'props.json'))
+assert 'fences' in meta['files'] and 'props' in meta['files']
+from shapely.geometry import Polygon as _P
+foots = [_P(b['footprint']) for b in bi]
+asph = [(SLine([(p[0], p[2]) for p in r['pts']]), r['width'] / 2) for r in roads]
+tot = {}
+for f in fj:
+    assert f['type'] in FENCE_T - {'none'} and rgb_ok(f['rgb']) and 0.5 <= f['h'] <= 2.0 and len(f['pts']) >= 2 and f['i'] != 11
+    ln = SLine(f['pts']); tot[f['type']] = tot.get(f['type'], 0) + ln.length
+    assert not any(fp.intersects(ln) for fp in foots), ('fence crosses a footprint', f['i'])
+    assert not any(rl.buffer(hw - 0.05).intersects(ln) for rl, hw in asph), ('fence crosses a road', f['i'])
+# fences of different buildings must not overlap
+for k, f in enumerate(fj):
+    for g in fj[k + 1:]:
+        if f['i'] != g['i']: assert SLine(f['pts']).intersection(SLine(g['pts']).buffer(0.3)).length < 0.5, ('fences overlap', f['i'], g['i'])
+print('fences', len(fj), {k: round(v) for k, v in tot.items()})
+P_ = pj['poles']
+for p_ in P_:
+    assert not any(fp.contains(__import__('shapely.geometry', fromlist=['Point']).Point(p_['x'], p_['z'])) for fp in foots), 'pole in a building'
+assert all(0 <= a < len(P_) and 0 <= b_ < len(P_) for a, b_ in pj['wires'])
+assert 3 <= len(pj['signs']) <= 6 and len(pj['pv']) == 2 and len(pj['shrines']) == 2 and len(pj['busStops']) == 2
+print('poles', len(P_), 'lamps', sum(p_['lamp'] for p_ in P_), 'wires', len(pj['wires']), 'signs', len(pj['signs']), 'pv', len(pj['pv']))
 tx = t['textures']; W_ = (t['cols'] - 1) * t['cell']; H_ = (t['rows'] - 1) * t['cell']
 low = Image.open(A / tx['low']); assert max(low.size) <= 2048, low.size
 assert abs(low.size[0] / low.size[1] - W_ / H_) < 2e-3

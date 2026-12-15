@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { BuildingInfo } from './assets';
+import type { BuildingInfo, Road } from './assets';
 import type { Quality } from './quality';
 import { getMaterials, layerMeans, layerTiles, type Materials } from './materials';
 
@@ -21,7 +21,8 @@ const GREY_RENDER = [0xb9b9b3, 0xa9aaa4, 0xcfcdc5];
 const BRICK_RED = [0x9c4a35, 0x8c3f2c, 0xa8573d, 0x7e3b2c];
 const BRICK_SIL = [0xdad7cb, 0xcfccc0, 0xe2dfd3];
 const WOOD = [0x7a5a3a, 0x6a5038, 0x5f4a36, 0x4e3c2c];
-const LW = 512; // lookup texture width (texels); 4 texels per building
+const LW = 512; // lookup texture width (texels); 8 texels per building (0-3 v3, 4-7 street-level survey layout)
+const TPB = 8;
 
 function hashStr(s: string): number {
   let h = 2166136261;
@@ -66,33 +67,70 @@ function pickRoof(b: BuildingInfo, h: number, special: boolean): number {
 /** per-building overrides keyed on the building's name / function (e.g. the village fire station + community hall, Czaryz 37) */
 function isRemiza(b: BuildingInfo): boolean { return b.func === 'fire_station' || /remiza|świetlica/i.test(b.name ?? ''); }
 
-function makeLookup(infos: BuildingInfo[], facFrac: Float32Array): THREE.DataTexture {
-  const rows = Math.max(1, Math.ceil((infos.length * 4) / LW));
+// survey materials -> texture layers (walls: 0 plaster, 1 baranek, 2 brick, 3 silicate, 4 blocks, 5/6 planks vertical/horizontal, 7 concrete; roofs: 0 blachodachowka, 1 trapez, 2 ceramic, 3 eternit, 4 shingle)
+const WALL_MAT: Record<string, { type: number; layer: number }> = {
+  plaster: { type: 0, layer: 0 }, baranek: { type: 4, layer: 1 }, brick_red: { type: 1, layer: 2 }, silicate: { type: 2, layer: 3 },
+  block: { type: 2, layer: 4 }, concrete: { type: 4, layer: 7 }, wood: { type: 3, layer: 5 }, siding: { type: 3, layer: 6 },
+};
+const ROOF_LAYER: Record<string, number> = { blachodachowka: 0, trapez: 1, ceramic: 2, concrete_tile: 2, eternit: 3, papa: 4, shingle: 4 };
+const DOOR_MODE: Record<string, number> = { left: 1, center: 2, right: 3, side: 4, none: 5 };
+const rgbHex = (c: number[]) => (c[0] << 16) | (c[1] << 8) | c[2];
+
+function makeLookup(infos: BuildingInfo[], facFrac: Float32Array, lf: Float32Array): THREE.DataTexture {
+  const rows = Math.max(1, Math.ceil((infos.length * TPB) / LW));
   const data = new Float32Array(LW * rows * 4);
   const c = new THREE.Color();
   infos.forEach((b, i) => {
     const h = hashStr(b.id || String(i));
-    const o = i * 16;
-    const wall = pickWall(b, h, facFrac[i] ?? 1);
+    const o = i * TPB * 4;
     const remiza = isRemiza(b);
-    const roofLayer = pickRoof(b, h, remiza);
+    const lk = remiza || b.source === 'construction' ? undefined : b.look;
+    let wall = pickWall(b, h, facFrac[i] ?? 1);
+    let roofLayer = pickRoof(b, h, remiza);
+    let tint = 0;
+    if (lk?.wall && WALL_MAT[lk.wall.mat]) {
+      const m = WALL_MAT[lk.wall.mat];
+      wall = { type: m.type, layer: lk.wall.mat === 'wood' && (h >>> 7) % 2 ? 6 : m.layer, hex: rgbHex(lk.wall.rgb) };
+      tint = 2;
+    }
+    if (lk?.roof && ROOF_LAYER[lk.roof.mat] !== undefined) roofLayer = ROOF_LAYER[lk.roof.mat];
     c.setHex(wall.hex); // sRGB hex -> linear
-    // texel 0: wall colour, roof pattern (0 metal sheet, 1 tiles)
+    // texel 0: wall colour, roof pattern layer
     data[o] = c.r; data[o + 1] = c.g; data[o + 2] = c.b; data[o + 3] = roofLayer;
     // texel 1: eave height, window seed, construction flag, wall material id
     data[o + 4] = b.eave > 0 ? b.eave : 3; // eave is height above ground
     data[o + 5] = ((h >>> 12) % 1000) / 1000;
     data[o + 6] = b.source === 'construction' ? 1 : 0;
     data[o + 7] = wall.type + 16 * wall.layer;
-    // texel 2: roofRGB fallback (accepts 0..1 or 0..255, sRGB)
-    const m = Math.max(...b.roofRGB) > 1 ? 255 : 1;
-    c.setRGB(b.roofRGB[0] / m, b.roofRGB[1] / m, b.roofRGB[2] / m, THREE.SRGBColorSpace);
-    data[o + 8] = c.r; data[o + 9] = c.g; data[o + 10] = c.b; data[o + 11] = 1;
-    // texel 3: window frame (0 white, 1 brown), trim variation, curtain density, door colour id
+    // texel 2: roof colour (surveyed / sampled: a = 2, used instead of the orthophoto colour; else roofRGB fallback, a = 1), sRGB -> linear
+    if (lk?.roof) { c.setRGB(lk.roof.rgb[0] / 255, lk.roof.rgb[1] / 255, lk.roof.rgb[2] / 255, THREE.SRGBColorSpace); data[o + 11] = 2; }
+    else {
+      const m = Math.max(...b.roofRGB) > 1 ? 255 : 1;
+      c.setRGB(b.roofRGB[0] / m, b.roofRGB[1] / m, b.roofRGB[2] / m, THREE.SRGBColorSpace); data[o + 11] = 1;
+    }
+    data[o + 8] = c.r; data[o + 9] = c.g; data[o + 10] = c.b;
+    // texel 3: window frame (0 white, 1 brown), trim variation, curtain density, door colour id + 4 * floors (0 = unknown)
     data[o + 12] = remiza ? 0 : ((h >>> 5) % 100) < 40 ? 1 : 0;
     data[o + 13] = remiza ? 1 : 0;   // special building id (1 = remiza)
     data[o + 14] = 0.3 + (((h >>> 22) % 100) / 100) * 0.6;
-    data[o + 15] = (remiza ? 0 : (h >>> 27) % 4) + 4 * Math.min(Math.max(b.floors ?? 0, 0), 3);   // door colour id + 4 * floors (0 = unknown)
+    data[o + 15] = (remiza ? 0 : (h >>> 27) % 4) + 4 * Math.min(Math.max(lk?.storeys ?? b.floors ?? 0, 0), 3);
+    // texel 4: windows on the longest road facade (ground, upper; -1 = procedural), door mode, that wall's length
+    const wn = lk?.windows;
+    const lay = !!wn && wn.length > 0 && lf[i] > 2.5;
+    data[o + 16] = lay ? wn![0] : -1; data[o + 17] = lay && wn!.length > 1 ? wn![1] : -1;
+    data[o + 18] = lay && lk!.door ? DOOR_MODE[lk!.door] ?? 0 : 0; data[o + 19] = lf[i];
+    // texel 5: frame colour (linear; r < 0 = procedural), storeys
+    if (lk?.frames) { c.setRGB(lk.frames[0] / 255, lk.frames[1] / 255, lk.frames[2] / 255, THREE.SRGBColorSpace); data[o + 20] = c.r; data[o + 21] = c.g; data[o + 22] = c.b; }
+    else data[o + 20] = -1;
+    data[o + 23] = lk?.storeys ?? 0;
+    // texel 6: plinth colour + flags (1 plinth colour, 2 tint all wall materials with the surveyed colour, 4 survey window layout)
+    let flags = tint | (lay ? 4 : 0);
+    if (lk?.wall?.plinthRgb) { const pr = lk.wall.plinthRgb; c.setRGB(pr[0] / 255, pr[1] / 255, pr[2] / 255, THREE.SRGBColorSpace); data[o + 24] = c.r; data[o + 25] = c.g; data[o + 26] = c.b; flags |= 1; }
+    data[o + 27] = flags;
+    // texel 7: window surround ("opaski") colour (r < 0 = none), ivy on the back walls
+    if (lk?.wall?.accent) { const ac = lk.wall.accent; c.setRGB(ac[0] / 255, ac[1] / 255, ac[2] / 255, THREE.SRGBColorSpace); data[o + 28] = c.r; data[o + 29] = c.g; data[o + 30] = c.b; }
+    else data[o + 28] = -1;
+    data[o + 31] = lk?.extras?.ivy ? 1 : 0;
   });
   const t = new THREE.DataTexture(data, LW, rows, THREE.RGBAFormat, THREE.FloatType);
   t.minFilter = t.magFilter = THREE.NearestFilter;
@@ -185,7 +223,9 @@ const WALL_FRAG = /* glsl */`
 float gGlass = 0.0;
 {
   int bi = int(vB + 0.5);
-  vec4 L0 = lookup(bi*4), L1 = lookup(bi*4+1), L3 = lookup(bi*4+3);
+  vec4 L0 = lookup(bi*8), L1 = lookup(bi*8+1), L3 = lookup(bi*8+3);
+  vec4 L4 = lookup(bi*8+4), L5 = lookup(bi*8+5), L6 = lookup(bi*8+6), L7 = lookup(bi*8+7);
+  int lfl = int(L6.w + 0.5);
   vec2 w = vWUv;
   float fwm = length(fwidth(w));                         // metres per pixel
   float grainFade = 1.0 - smoothstep(0.012, 0.05, fwm);  // fine detail only close up
@@ -219,7 +259,10 @@ float gGlass = 0.0;
     #ifdef USE_TEX
     {
       float lm = clamp(lumaOf(tA.rgb) / lumaOf(uMean[wl]), 0.4, 1.9);
-      if (wt == 0 || wt == 4) {
+      if ((lfl & 2) != 0) {
+        // surveyed / sampled colour on any material; luminance detail (joints, grain) from the photo
+        col = L0.rgb * clamp(pow(lm, wt == 3 ? 0.85 : wt == 4 ? 1.2 : 1.0), 0.45, 1.7) * (0.94 + 0.12*n);
+      } else if (wt == 0 || wt == 4) {
         // plaster: palette colour from the building, luminance detail from the photo
         float rough = wt == 4 ? 1.25 : 1.0;
         col = L0.rgb * clamp(pow(lm, rough), 0.5, 1.7) * (0.94 + 0.12*n);
@@ -293,8 +336,10 @@ float gGlass = 0.0;
     #ifdef USE_TEX
     vec3 plC = tP.rgb * mix(0.85, 0.6, seed);
     if (L3.y > 0.5) plC = vec3(0.323) * (0.95 + 0.1*spk);   // remiza plinth #9a9a9a
+    if ((lfl & 1) != 0) plC = L6.rgb * (0.95 + 0.1*spk);     // surveyed plinth colour
     #else
     vec3 plC = mix(vec3(0.26, 0.255, 0.25), vec3(0.18, 0.17, 0.16), seed) * (0.7 + 0.6*spk);
+    if ((lfl & 1) != 0) plC = L6.rgb * (0.95 + 0.1*spk);
     #endif
     col = mix(col, plC, plinth * 0.92);
     col *= 1.0 - 0.45*smoothstep(0.46, 0.52, w.y) * (1.0 - smoothstep(0.52, 0.62, w.y));
@@ -313,7 +358,31 @@ float gGlass = 0.0;
     bool inWall = wl >= 2.5 && nc >= 1.0 && cu >= 0.0 && cu < nc;
     bool door = inWall && fac > 0.5 && cu == floor(nc*0.5);
     float prob = fac > 0.5 ? 0.92 : 0.30;
+    // street-level survey layout: windows spread evenly over the longest road-facing wall, door by side
+    bool lkWin = (lfl & 4) != 0;
+    int dmode = int(L4.z + 0.5);
+    bool lkWall = lkWin && fac > 0.5 && abs(wl - L4.w) < 0.06;
+    float uxL = w.x - vWall.x;
+    float cellsG = 0.0, cells1 = 0.0, cellDoor = -1.0, luDoor = lu;
+    if (lkWin) {
+      bool dOn = dmode >= 1 && dmode <= 3;
+      if (lkWall) {
+        prob = 1.0;
+        cellsG = max(L4.x, 0.0) + (dOn ? 1.0 : 0.0);
+        cells1 = (L4.y >= 0.5 && L4.y == L4.x && dOn) ? cellsG : max(L4.y, 0.0);
+        cellDoor = !dOn ? -1.0 : dmode == 1 ? 0.0 : dmode == 3 ? cellsG - 1.0 : floor(cellsG*0.5);
+        float cwG = wl / max(cellsG, 1.0);
+        float cdG = floor(uxL / cwG);
+        door = dOn && cdG == cellDoor && cdG >= 0.0 && cdG < cellsG;
+        luDoor = 1.75 + (uxL - (cdG + 0.5)*cwG);
+      } else {
+        // other walls keep the procedural windows; a side door is drawn on a road-facing gable
+        door = dmode == 4 && fac > 0.5 && inWall && wl < L4.w - 0.5 && cu == floor(nc*0.5);
+        luDoor = lu;
+      }
+    }
     vec3 frameC = mix(vec3(0.88, 0.87, 0.83), vec3(0.20, 0.105, 0.055), L3.x);
+    if (L5.x >= 0.0) frameC = L5.rgb;
     float nFloors = floor(L3.w / 4.0);          // 0 = unknown
     float doorId = L3.w - nFloors * 4.0;
     bool remiza = L3.y > 0.5;
@@ -327,11 +396,19 @@ float gGlass = 0.0;
     }
     for (int fl = 0; fl < 2; fl++) {
       float sill = fl == 0 ? 0.9 : 3.65;
-      if (!inWall || sill + 1.4 > eave - 0.25) continue;
-      if (fl == 0 && door) continue;
+      float cuF = cu, luF = lu; bool inF = inWall; bool doorCell = door;
+      if (lkWall) {
+        float nF = fl == 0 ? cellsG : cells1;
+        float cw = wl / max(nF, 1.0);
+        cuF = floor(uxL / cw); luF = 1.75 + (uxL - (cuF + 0.5)*cw);
+        inF = nF > 0.5 && wl >= 2.5 && cuF >= 0.0 && cuF < nF;
+        doorCell = fl == 0 && door;
+      } else if (lkWin) { doorCell = false; }
+      if (!inF || (!(lkWall && fl == 1) && sill + 1.4 > eave - 0.25)) continue;
+      if (fl == 0 && doorCell) continue;
       if (fl == 1 && (nFloors > 0.5 ? nFloors < 1.5 : eave < 5.4)) continue;
-      if (h11(cu*3.1 + seed*91.7 + float(fl)*5.3 + fac*17.0) > prob) continue;
-      vec2 p = vec2(lu, w.y);
+      if (h11(cuF*3.1 + seed*91.7 + float(fl)*5.3 + fac*17.0) > prob) continue;
+      vec2 p = vec2(luF, w.y);
       const float ft = 0.065;
       vec2 lo = vec2(1.08, sill - 0.02), hi = vec2(2.42, sill + 1.42);
       float outer = rect(p, lo, hi);
@@ -340,19 +417,26 @@ float gGlass = 0.0;
       float sillR = rect(p, vec2(0.98, sill - 0.1), vec2(2.52, sill - 0.03));
       float under = rect(p, vec2(1.0, sill - 0.2), vec2(2.5, sill - 0.1));
       float surround = rect(p, vec2(0.99, sill - 0.03), vec2(2.51, sill + 1.5));
-      float curtain = step(0.55, h11(cu + seed*33.0 + float(fl)*9.0)) * L3.z;
-      vec3 room = mix(vec3(0.02, 0.025, 0.03), vec3(0.34, 0.28, 0.2) * (0.6 + 0.4*h11(cu*7.0 + seed)), curtain);
+      float curtain = step(0.55, h11(cuF + seed*33.0 + float(fl)*9.0)) * L3.z;
+      vec3 room = mix(vec3(0.02, 0.025, 0.03), vec3(0.34, 0.28, 0.2) * (0.6 + 0.4*h11(cuF*7.0 + seed)), curtain);
       float rev = smoothstep(hi.y - ft - 0.14, hi.y - ft, p.y) * 0.5 + (1.0 - smoothstep(lo.x + ft, lo.x + ft + 0.1, p.x)) * 0.3;
       col = mix(col, col*0.78, under*0.9);
       col = mix(col, col*0.9, surround * (1.0 - outer) * 0.5);
+      if (L7.x >= 0.0) col = mix(col, L7.rgb, rect(p, lo - vec2(0.15), hi + vec2(0.15)) * (1.0 - outer));   // surveyed window surround
       col = mix(col, vec3(0.62, 0.61, 0.58) * (0.9 + 0.1*seed), sillR);
       col = mix(col, frameC, outer);
       col = mix(col, room * (1.0 - rev), inner);
       col = mix(col, frameC * 0.92, mull * outer);
       gGlass = max(gGlass, inner * (1.0 - mull));
     }
+    if (L7.w > 0.5 && fac < 0.5) {
+      // ivy on the courtyard walls: darker green overlay, denser low on the wall
+      float iv = smoothstep(0.32, 0.62, vnoise(w*vec2(1.1, 0.8) + seed*20.0) + 0.3*(1.0 - w.y/max(eave, 2.5)));
+      vec3 ivc = vec3(0.025, 0.075, 0.02) * (0.6 + 0.8*vnoise(w*11.0));
+      col = mix(col, ivc, iv * 0.88 * (1.0 - smoothstep(eave*0.8, eave, w.y)));
+    }
     if (door) {
-      vec2 p = vec2(lu, w.y);
+      vec2 p = vec2(luDoor, w.y);
       float doorColId = doorId;
       vec3 dc = doorColId < 0.5 ? vec3(0.13, 0.058, 0.026) : doorColId < 1.5 ? vec3(0.028, 0.085, 0.045) : doorColId < 2.5 ? vec3(0.62, 0.61, 0.58) : vec3(0.03, 0.055, 0.115);
       float frame = rect(p, vec2(1.08, 0.0), vec2(2.42, 2.22));
@@ -375,9 +459,10 @@ float gGlass = 0.0;
 const ROOF_FRAG = /* glsl */`
 {
   int bi = int(vB + 0.5);
-  vec4 L0 = lookup(bi*4), L1 = lookup(bi*4+1), L3 = lookup(bi*4+3);
+  vec4 L0 = lookup(bi*8), L1 = lookup(bi*8+1), L3 = lookup(bi*8+3);
   #ifdef USE_COLOR
   if (L3.y > 0.5) diffuseColor.rgb = vec3(0.112, 0.122, 0.133);   // remiza: graphite grey #5e6266 (the ortho shows solar panels / bluish)
+  else { vec4 LR = lookup(bi*8+2); if (LR.a > 1.5) diffuseColor.rgb = LR.rgb; }   // surveyed / sampled roof colour instead of the orthophoto
   #endif
   vec2 q = vWUv; // u along slope, v along ridge
   float fwm = length(fwidth(q));
@@ -439,7 +524,7 @@ const ROOF_FRAG = /* glsl */`
   #ifdef USE_COLOR
     diffuseColor.rgb *= pat;
   #else
-    diffuseColor.rgb = lookup(bi*4+2).rgb * pat;
+    diffuseColor.rgb = lookup(bi*8+2).rgb * pat;
   #endif
 }
 `;
@@ -501,7 +586,8 @@ function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasCol
           vec3 Rw = inverseTransformDirection(reflect(-Vv, normal), viewMatrix);
           ${isRoof ? `
           float fr = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
-          totalEmissiveRadiance += gMetalOut * skyRefl(Rw) * (0.05 + fr * 0.6);` : `
+          vec3 skyR = skyRefl(Rw); skyR = mix(skyR, vec3(dot(skyR, vec3(0.333))), 0.45);   // desaturated: dark metal roofs must not turn blue
+          totalEmissiveRadiance += gMetalOut * skyR * (0.02 + fr * 0.45);` : `
           if (gGlassOut > 0.01) {
             float fr = 0.05 + 0.95 * pow(1.0 - ndv, 4.0);
             float sheen = 0.85 + 0.3 * smoothstep(0.3, 0.7, fract(vWUv.x * 0.55 + vWUv.y * 0.8));
@@ -568,7 +654,7 @@ function footprintEdges(fp: [number, number][]): Edge[] {
 }
 
 /** Position along an edge (metres from edge.a) where the procedural door is drawn, read back from the wall UVs. */
-function doorOffset(walls: THREE.BufferGeometry | undefined, bi: number, e: Edge): { t: number; dir: number } {
+function doorOffset(walls: THREE.BufferGeometry | undefined, bi: number, e: Edge, cellFn?: (umin: number, wl: number) => number): { t: number; dir: number } {
   const fallback = { t: e.len / 2, dir: 1 };
   if (!walls) return fallback;
   const pos = walls.getAttribute('position'), uv = walls.getAttribute('uv'), bA = walls.getAttribute('aBuilding');
@@ -588,27 +674,34 @@ function doorOffset(walls: THREE.BufferGeometry | undefined, bi: number, e: Edge
   const slope = (uHi - uLo) / (tHi - tLo) > 0 ? 1 : -1;
   const uAtA = uLo - slope * tLo;
   const wl = umax - umin, nc = Math.floor(wl / 3.5);
-  if (nc < 1) return fallback;
-  const uDoor = umin + 0.5 * (wl - nc * 3.5) + Math.floor(nc * 0.5) * 3.5 + 1.75;
+  if (nc < 1 && !cellFn) return fallback;
+  const uDoor = cellFn ? cellFn(umin, wl) : umin + 0.5 * (wl - nc * 3.5) + Math.floor(nc * 0.5) * 3.5 + 1.75;
   return { t: (uDoor - uAtA) / slope, dir: slope };
 }
 
-function textTexture(text: string, aspect: number): THREE.CanvasTexture {
-  const H = 256, Wd = Math.round(H * aspect);
+/** Lettering on a transparent canvas: caps are `capM` metres tall and the plane has 50 % extra height so accents (Ś, Ż) are never clipped. */
+function textTexture(text: string, widthM: number, capM: number): { tex: THREE.CanvasTexture; planeH: number; below: number } {
+  const planeH = capM * 1.5, ppm = 300;
+  const Wd = Math.round(widthM * ppm), H = Math.round(planeH * ppm);
   const cv = document.createElement('canvas');
   cv.width = Wd; cv.height = H;
   const ctx = cv.getContext('2d')!;
   ctx.clearRect(0, 0, Wd, H);
   ctx.fillStyle = '#d9473f';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  let size = 150;
-  ctx.font = `bold ${size}px "DejaVu Sans", Arial, Helvetica, sans-serif`;
-  while (ctx.measureText(text).width > Wd * 0.96 && size > 40) { size -= 6; ctx.font = `bold ${size}px "DejaVu Sans", Arial, Helvetica, sans-serif`; }
-  ctx.fillText(text, Wd / 2, H * 0.62);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  const base = H * 0.88;
+  let size = (capM * ppm) / 0.729;      // DejaVu Sans cap height = 0.729 em
+  for (;;) {
+    ctx.font = `bold ${size}px "DejaVu Sans", "Liberation Sans", Arial, Helvetica, sans-serif`;
+    const m = ctx.measureText(text);
+    if ((m.width <= Wd * 0.96 && m.actualBoundingBoxAscent <= base - 2) || size < 24) break;
+    size -= 4;
+  }
+  ctx.fillText(text, Wd / 2, base);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
-  return t;
+  return { tex: t, planeH, below: 0.12 * planeH };
 }
 
 function latticeTexture(): THREE.CanvasTexture {
@@ -700,17 +793,18 @@ function remizaDetails(b: BuildingInfo, walls: THREE.BufferGeometry | undefined,
   const rx = north.nz, rz = -north.nx;       // facade "right" as seen from outside
   const flip = rx * north.dx + rz * north.dz < 0 ? -1 : 1;
   const text = (str: string, v0: number, hgt: number, width: number) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(width, hgt), new THREE.MeshBasicMaterial({
-      map: textTexture(str, width / hgt), transparent: true, alphaTest: 0.35, side: THREE.DoubleSide,
+    const tt = textTexture(str, width, hgt);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(width, tt.planeH), new THREE.MeshBasicMaterial({
+      map: tt.tex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: true,
     }));
     const p = at(tText, 0.03);
-    m.position.set(p.x, y0 + v0 + hgt / 2, p.z);
+    m.position.set(p.x, y0 + v0 - tt.below + tt.planeH / 2, p.z);
     m.rotation.y = Math.atan2(north.nx, north.nz);   // plane +z -> outward normal
     void flip;
     return m;
   };
-  grp.add(text('ŚWIETLICA', 2.55, 0.75, 5.2), text('OSP CZARYŻ', 3.45, 0.6, 4.6));
+  grp.add(text('ŚWIETLICA', 2.55, 0.75, 5.2), text('OSP CZARYŻ', 3.7, 0.6, 4.6));
 
   // ---- fence: red frame / posts, light-grey diamond lattice panels, 1.2 m, 2.5 m in front of north + west fronts ----
   const OFF = 2.5;
@@ -798,9 +892,150 @@ function remizaDetails(b: BuildingInfo, walls: THREE.BufferGeometry | undefined,
   return grp;
 }
 
+// ---------------------------------------------------------------- v4: chimneys, porches, balconies (one merged mesh)
+class Soup {
+  pos: number[] = []; nor: number[] = []; col: number[] = []; idx: number[] = [];
+  private c = new THREE.Color();
+  tri(a: number[], b: number[], c: number[], hex: number) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    const o = this.pos.length / 3;
+    this.c.setHex(hex);
+    for (const p of [a, b, c]) { this.pos.push(p[0], p[1], p[2]); this.nor.push(nx, ny, nz); this.col.push(this.c.r, this.c.g, this.c.b); }
+    this.idx.push(o, o + 1, o + 2);
+  }
+  quad(a: number[], b: number[], c: number[], d: number[], hex: number) { this.tri(a, b, c, hex); this.tri(a, c, d, hex); }
+  /** oriented box: centre (cx, cy, cz), local x along (dx, dz), half extents hx (along), hy (up), hz (across) */
+  box(cx: number, cy: number, cz: number, dx: number, dz: number, hx: number, hy: number, hz: number, hex: number) {
+    const ax = dx, az = dz, bx = -dz, bz = dx;
+    const P = (sa: number, sy: number, sb: number) => [cx + ax * hx * sa + bx * hz * sb, cy + hy * sy, cz + az * hx * sa + bz * hz * sb];
+    const f = (a: number[], b: number[], c: number[], d: number[]) => this.quad(a, b, c, d, hex);
+    f(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1)); f(P(1, -1, -1), P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1));
+    f(P(1, -1, 1), P(1, -1, -1), P(1, 1, -1), P(1, 1, 1)); f(P(-1, -1, -1), P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1));
+    f(P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1), P(-1, 1, -1)); f(P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1));
+  }
+  mesh(): THREE.Mesh | null {
+    if (!this.idx.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setIndex(this.idx);
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
+    m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.name = 'details';
+    return m;
+  }
+}
+
+function roadDist(roads: Road[], x: number, z: number): number {
+  let best = Infinity;
+  for (const r of roads) {
+    if (r.type === 'track' || r.type === 'path' || r.type === 'footway') continue;
+    const P = r.pts;
+    for (let i = 0; i + 1 < P.length; i++) {
+      const ax = P[i][0], az = P[i][2], bx = P[i + 1][0] - ax, bz = P[i + 1][2] - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz || 1)));
+      const d = Math.hypot(x - ax - bx * t, z - az - bz * t);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+/** The wall the survey layout is drawn on: a long edge (>= 0.6 of the longest road-facing wall) whose outward normal points at the nearest road. */
+function facadeEdge(edges: Edge[], lf: number, roads: Road[]): Edge {
+  const longest = Math.max(...edges.map((e) => e.len));
+  const min = Math.max(2.5, (lf > 0 ? Math.min(lf, longest) : longest) * 0.6);
+  const cand = edges.filter((e) => e.len >= min);
+  return (cand.length ? cand : edges).reduce((best, e) => {
+    const sc = (x: Edge) => roadDist(roads, (x.a[0] + x.b[0]) / 2 + x.nx * 6, (x.a[1] + x.b[1]) / 2 + x.nz * 6) - x.len * 0.02;
+    return sc(e) < sc(best) ? e : best;
+  });
+}
+
+const sRGBHex = (c?: number[], d = 0x888888) => (c ? (c[0] << 16) | (c[1] << 8) | c[2] : d);
+const shade = (hex: number, k: number) => {
+  const r = Math.min(255, Math.round(((hex >> 16) & 255) * k)), g = Math.min(255, Math.round(((hex >> 8) & 255) * k)), b = Math.min(255, Math.round((hex & 255) * k));
+  return (r << 16) | (g << 8) | b;
+};
+
+function buildingDetails(infos: BuildingInfo[], lf: Float32Array, walls: THREE.BufferGeometry | undefined, roads: Road[]): THREE.Mesh | null {
+  const S = new Soup();
+  for (const b of infos) {
+    const lk = b.look, fp = b.footprint;
+    if (!lk || fp.length < 3 || isRemiza(b) || b.source === 'construction') continue;
+    const h = hashStr(b.id || String(b.i));
+    const edges = footprintEdges(fp);
+    const y0 = b.ground;
+    let cx = 0, cz = 0;
+    for (const p of fp) { cx += p[0]; cz += p[1]; }
+    cx /= fp.length; cz /= fp.length;
+    const longE = edges.reduce((p, e) => (e.len > p.len ? e : p));
+    // ---- chimneys on the ridge
+    const nch = lk.roof?.chimneys ?? 0;
+    if (nch > 0 && b.ridge > 2.5) {
+      const brick = (h >>> 4) % 5 < 2 ? 0x8a4a3a : 0xa39d95;
+      const wid = b.area / longE.len;
+      const ridgeLen = Math.max(longE.len - wid * 0.4, 2);
+      for (let k = 0; k < nch; k++) {
+        const off = nch === 1 ? ((h >>> 9) % 2 ? 1 : -1) * 0.18 * ridgeLen : (k ? 1 : -1) * 0.27 * ridgeLen;
+        S.box(cx + longE.dx * off, y0 + b.ridge + 0.1, cz + longE.dz * off, longE.dx, longE.dz, 0.27, 0.8, 0.27, brick);
+        S.box(cx + longE.dx * off, y0 + b.ridge + 0.93, cz + longE.dz * off, longE.dx, longE.dz, 0.33, 0.05, 0.33, 0x6a665f);
+      }
+    }
+    const ex = lk.extras;
+    if (!ex || (!ex.porch && !ex.balcony)) continue;
+    const fe = facadeEdge(edges, lf[b.i] ?? 0, roads);
+    const wallHex = sRGBHex(lk.wall?.rgb, 0xe8e6de), roofHex = sRGBHex(lk.roof?.rgb, 0x5e6266);
+    // ---- balcony: slab + brown wooden railing on the road facade, storey 2
+    if (ex.balcony && (lk.storeys ?? 1) >= 2) {
+      const L = Math.min(fe.len - 0.6, 10), D = 1.25, ySlab = y0 + 3.0;
+      const mid = fe.len / 2, mx = fe.a[0] + fe.dx * mid + fe.nx * (D / 2), mz = fe.a[1] + fe.dz * mid + fe.nz * (D / 2);
+      S.box(mx, ySlab + 0.07, mz, fe.dx, fe.dz, L / 2, 0.075, D / 2, shade(wallHex, 0.82));
+      const rail = 0x6a4a30;
+      const front = D - 0.05;
+      const at = (t: number, off: number) => [fe.a[0] + fe.dx * (mid + t) + fe.nx * off, fe.a[1] + fe.dz * (mid + t) + fe.nz * off];
+      const fr = at(0, front);
+      S.box(fr[0], ySlab + 1.1, fr[1], fe.dx, fe.dz, L / 2, 0.03, 0.04, rail);
+      S.box(fr[0], ySlab + 0.3, fr[1], fe.dx, fe.dz, L / 2, 0.025, 0.03, rail);
+      for (const t of [-L / 2, L / 2]) { const e = at(t, front); S.box(e[0], ySlab + 0.6, e[1], fe.dx, fe.dz, 0.04, 0.55, 0.04, rail); }
+      const nb = Math.max(2, Math.floor(L / 0.22));
+      for (let k = 1; k < nb; k++) { const e = at(-L / 2 + (L * k) / nb, front); S.box(e[0], ySlab + 0.7, e[1], fe.dx, fe.dz, 0.015, 0.4, 0.015, rail); }
+      const np = Math.max(2, Math.ceil(L / 4) + 1);          // posts to the ground
+      for (let k = 0; k < np; k++) { const e = at(-L / 2 + 0.1 + ((L - 0.2) * k) / (np - 1), front); S.box(e[0], y0 + 1.5, e[1], fe.dx, fe.dz, 0.07, 1.5, 0.07, 0x8f8f8f); }
+    }
+    // ---- porch: small gabled box at the door (on the facade at the door cell, else on a gable end)
+    if (ex.porch) {
+      const dm = lk.door, wn = lk.windows;
+      let e = fe, t = fe.len / 2;
+      if (wn && wn.length && (dm === 'left' || dm === 'center' || dm === 'right') && lf[b.i] > 2.5) {
+        const cells = wn[0] + 1, cell = dm === 'left' ? 0 : dm === 'right' ? cells - 1 : Math.floor(cells / 2);
+        t = doorOffset(walls, b.i, fe, (umin, wl) => umin + ((cell + 0.5) * wl) / cells).t;
+      } else {
+        const k = edges.indexOf(fe);
+        const adj = [edges[(k + edges.length - 1) % edges.length], edges[(k + 1) % edges.length]];
+        e = adj[(h >>> 11) % 2]; t = e.len / 2;
+      }
+      const W = 1.2, D = 1.55, H = 2.4, RIDGE = 3.3;
+      t = Math.min(Math.max(t, W + 0.2), Math.max(e.len - W - 0.2, W + 0.2));
+      const P = (x: number, y: number, z: number) => [e.a[0] + e.dx * (t + x) + e.nx * z, y0 + y, e.a[1] + e.dz * (t + x) + e.nz * z];
+      S.quad(P(-W, -0.4, D), P(W, -0.4, D), P(W, H, D), P(-W, H, D), wallHex);
+      S.quad(P(W, -0.4, D), P(W, -0.4, 0), P(W, H, 0), P(W, H, D), wallHex);
+      S.quad(P(-W, -0.4, 0), P(-W, -0.4, D), P(-W, H, D), P(-W, H, 0), wallHex);
+      S.tri(P(-W, H, D), P(W, H, D), P(0, RIDGE - 0.15, D), wallHex);
+      const doorHex = sRGBHex(lk.frames, 0x4a2a16);
+      S.quad(P(-0.5, 0, D + 0.02), P(0.5, 0, D + 0.02), P(0.5, 2.05, D + 0.02), P(-0.5, 2.05, D + 0.02), shade(doorHex, 0.9));
+      S.quad(P(-W - 0.25, H - 0.1, -0.05), P(-W - 0.25, H - 0.1, D + 0.25), P(0, RIDGE, D + 0.25), P(0, RIDGE, -0.05), roofHex);
+      S.quad(P(0, RIDGE, -0.05), P(0, RIDGE, D + 0.25), P(W + 0.25, H - 0.1, D + 0.25), P(W + 0.25, H - 0.1, -0.05), roofHex);
+    }
+  }
+  return S.mesh();
+}
+
 export interface BuildingsResult { group: THREE.Group; walls?: THREE.Mesh; roofs?: THREE.Mesh }
 
-export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q: Quality, hm?: Height): Promise<BuildingsResult> {
+export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q: Quality, hm?: Height, roads: Road[] = []): Promise<BuildingsResult> {
   const gltf = await new GLTFLoader().parseAsync(glb, '');
   const group = new THREE.Group();
   const res: BuildingsResult = { group };
@@ -817,7 +1052,18 @@ export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q:
   }
   const facFrac = new Float32Array(infos.length);
   for (let i = 0; i < infos.length; i++) facFrac[i] = facCnt[i] ? facSum[i] / facCnt[i] : 1;
-  const lookup = makeLookup(infos, facFrac);
+  // length of the longest road-facing wall of each building (the survey window layout is drawn on it); wall lengths are computed once here
+  const lf = new Float32Array(infos.length);
+  for (const m of meshes) {
+    const g = m.geometry as THREE.BufferGeometry;
+    const bA = g.getAttribute('_building') ?? g.getAttribute('_BUILDING');
+    const fA = g.getAttribute('_facade') ?? g.getAttribute('_FACADE');
+    if (!bA || !fA) continue;
+    const aw = computeWallLengths(g, bA);
+    g.setAttribute('aWall', aw);
+    for (let i = 0; i < bA.count; i++) { const b = Math.round(bA.getX(i)); if (fA.getX(i) > 0.5 && b >= 0 && b < infos.length && aw.getY(i) > lf[b]) lf[b] = aw.getY(i); }
+  }
+  const lookup = makeLookup(infos, facFrac, lf);
   const hi = q.level !== 'low';
   for (const m of meshes) {
     const g = m.geometry as THREE.BufferGeometry;
@@ -828,7 +1074,7 @@ export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q:
     const isRoof = /roof/i.test(m.name) || /roof/i.test(m.parent?.name ?? '') || (hasColor && !g.getAttribute('_facade'));
     if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(bAttr.count * 2), 2));
     if (!isRoof) {
-      g.setAttribute('aWall', computeWallLengths(g, bAttr));
+      if (!g.getAttribute('aWall')) g.setAttribute('aWall', computeWallLengths(g, bAttr));
       const f = g.getAttribute('_facade') ?? g.getAttribute('_FACADE');
       g.setAttribute('aFacade', f ?? new THREE.BufferAttribute(new Float32Array(bAttr.count), 1));
     }
@@ -841,5 +1087,7 @@ export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q:
     group.add(mesh);
   }
   for (const b of infos) if (isRemiza(b) && b.footprint.length >= 3) group.add(remizaDetails(b, res.walls?.geometry, hm));
+  const det = buildingDetails(infos, lf, res.walls?.geometry, roads);
+  if (det) group.add(det);
   return res;
 }

@@ -88,3 +88,21 @@ Source: BDOT10k powiat 2613, GML schemat 2021, `https://opendata.geoportal.gov.p
 - `roads.json` new fields: `surface` ("asphalt" | "dirt" | null; BDOT "masa bitumiczna" / "grunt naturalny"; null = no BDOT road within 8 m), `category` (BDOT kategoriaZarzadzania: gminna/powiatowa/wewnętrzna), `class` (klasaDrogi). `type` is unchanged. `width` = BDOT szerokoscNawierzchni (min 3.0) where BDOT has one, otherwise the old per-type default. An OSM way is split into several entries where the BDOT surface/width changes (neighbours share one end point).
 - `meta.json`: `spawn` now stands on the road ~10 m west of the X junction looking east towards Bałków (remiza front-right, owner-confirmed with a street-level photo, BDOT agrees); `landmarks: [{"name","x","z"}]` (remiza centroid); `files.objects` = `objects.json`.
 - `objects.json` (new): `shrines`, `busStops`, `transformers` (points {x,z}); `powerLines` (BDOT SULN, medium voltage, `pts` [[x,z],..]; poles are not in BDOT); `water` (PTWP polygons `ring`), `park`, `streams`. BDOT10k has no fences, poles, signs or telephone lines.
+
+## v4 additions (2026-12-15; additive, street-level survey)
+
+Source: a private street-level survey (`data/survey/streetview.json`, gitignored, never shipped). `tools/survey.py` (called at the end of `tools/build_assets.py`, also runnable alone: `uv run python tools/survey.py`, idempotent) turns it into derived attributes only: no free text, no dates in `public/assets`. `meta.files` gains `fences` and `props`.
+
+- `buildings.json`: optional `look` per building (206 of 207; not on the construction site). Surveyed buildings (64; high/medium confidence = all fields, low = wall and roof only) and sampled defaults (`"d": 1`, wall + roof + chimneys only, drawn deterministically per `id` from the empirical distribution of the surveyed houses / farm buildings, split by BDOT `func`):
+  ```json
+  "look": {"wall": {"mat": "plaster|baranek|brick_red|silicate|block|concrete|wood|siding", "rgb": [r,g,b], "accent": [r,g,b], "plinthRgb": [r,g,b]},
+           "roof": {"mat": "blachodachowka|trapez|ceramic|concrete_tile|eternit|papa|shingle", "rgb": [r,g,b], "chimneys": 1, "solar": false},
+           "frames": [r,g,b], "door": "left|center|right|side|none", "windows": [2, 2], "gableToRoad": false, "storeys": 2,
+           "extras": {"porch": 1, "balcony": 1, "roofWindows": 1, "ivy": 1},
+           "fence": {"type": "concrete_openwork|metal_panel|metal_pickets|mesh|wood|brick|none", "rgb": [r,g,b], "h": 1.4, "along": "front|front_side|side", "len": 35, "gate": false}}
+  ```
+  All colours sRGB 0-255. `accent` = window surround colour. `windows` = windows per storey on the longest road-facing wall (the game spreads them evenly; `door` says where the door is: left/center/right = a door cell on that wall, side = on a gable, none). Missing keys = unknown (the game keeps its procedural default).
+- `fences.json`: `{"fences": [{"i": building, "type", "h", "rgb", "src": "s|d", "pts": [[x, z], ...]}]}`. Polylines in local x/z (the game drapes them on the terrain), parallel to the nearest road at half-width + 1.9 m, spanning the frontage (or `len`), gate gap 3.6 m opposite the door/middle, trimmed against footprints, road bodies and neighbours. `src`: `s` surveyed, `d` default (un-surveyed `house` within 35 m of a road, type drawn from the surveyed distribution incl. "no fence"). The remiza (i=11) is excluded: its fence is hand-built in `src/buildings.ts`.
+- `props.json`: `poles` (concrete LV poles, `x,z`, `lamp` 0/1, `dx,dz` = unit direction towards the road = cross-arm axis / lamp arm), `wires` (pairs of pole indices: the game draws 4 sagging conductors per pair), `signs` (`kind` speed|direction|village, `text`, `arrow`, `x,z,yaw`; yaw = rotation about +y of a +z-facing board), `pv` (ground PV arrays `x,z,yaw,cols,rows`), `shrines` and `busStops` (from BDOT `objects.json`, turned to the nearest road).
+  Poles: asphalt roads only, 1.4 m outside the asphalt edge, ~35-40 m apart; survey poles are anchors (side from the survey), the rest is filled in on the same side; wires never cross buildings.
+- Game: `src/buildings.ts` (lookup texture is now 8 texels per building), `src/fences.ts`, `src/props.ts`. low quality: no wires, fences hidden beyond ~120 m, Lambert materials.
