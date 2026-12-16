@@ -126,7 +126,7 @@ function makeLookup(infos: BuildingInfo[], facFrac: Float32Array, lf: Float32Arr
     else data[o + 20] = -1;
     data[o + 23] = lk?.storeys ?? 0;
     // texel 6: plinth colour + flags (1 plinth colour, 2 tint all wall materials with the surveyed colour, 4 survey window layout)
-    let flags = tint | (lay ? 4 : 0) | (remiza ? 16 : 0);   // 16 = window openings filled by the geometry layer (step 1: remiza only)
+    let flags = tint | (lay ? 4 : 0) | (!remiza && !lk?.extras?.porch ? 8 : 0) | 16;   // 8 door opening, 16 window openings (geometry layer)
     if (lk?.wall?.plinthRgb) { const pr = lk.wall.plinthRgb; c.setRGB(pr[0] / 255, pr[1] / 255, pr[2] / 255, THREE.SRGBColorSpace); data[o + 24] = c.r; data[o + 25] = c.g; data[o + 26] = c.b; flags |= 1; }
     data[o + 27] = flags;
     // texel 7: window surround ("opaski") colour (r < 0 = none), ivy on the back walls
@@ -349,6 +349,14 @@ float gGlass = 0.0;
     if ((lfl & 1) != 0) plC = L6.rgb * (0.95 + 0.1*spk);
     #endif
     col = mix(col, plC, plinth * 0.92);
+    { // WEATHER-BEGIN
+      // weathering: faint tone variation, rising damp above the plinth, grime under the eaves
+      float tone = vnoise(w*vec2(0.33, 0.5) + seed*40.0);
+      col *= 0.93 + 0.12*tone;
+      float dampTop = 0.75 + 0.55*vnoise(vec2(w.x*0.9 + seed*9.0, 1.7));
+      col *= 1.0 - 0.16 * (1.0 - smoothstep(0.42, dampTop, w.y)) * (0.6 + 0.4*vnoise(w*5.0));
+      col *= 1.0 - 0.07 * smoothstep(0.55, 0.0, eave - w.y) * step(0.5, vFacade);
+    } // WEATHER-END
     col *= 1.0 - 0.45*smoothstep(0.46, 0.52, w.y) * (1.0 - smoothstep(0.52, 0.62, w.y));
     // ---------- eaves: gutter / overhang shadow ----------
     if (isEaveSide) {
@@ -429,6 +437,9 @@ float gGlass = 0.0;
       float curtain = step(0.55, h11(cuF + seed*33.0 + float(fl)*9.0)) * L3.z;
       vec3 room = mix(vec3(0.02, 0.025, 0.03), vec3(0.34, 0.28, 0.2) * (0.6 + 0.4*h11(cuF*7.0 + seed)), curtain);
       float rev = smoothstep(hi.y - ft - 0.14, hi.y - ft, p.y) * 0.5 + (1.0 - smoothstep(lo.x + ft, lo.x + ft + 0.1, p.x)) * 0.3;
+      // STREAK-BEGIN faint rain streaks under the sill
+      float stk = rect(p, vec2(1.04, sill - 1.5), vec2(2.46, sill - 0.2)) * smoothstep(0.35, 0.8, vnoise(vec2(p.x*11.0 + seed*40.0, p.y*0.6)));
+      col *= 1.0 - 0.13 * stk * (0.4 + 0.6*(p.y - (sill - 1.5)) / 1.3) * grainFade; // STREAK-END
       #ifdef BLD_HOLES
       if ((lfl & 16) != 0 && cwF >= 1.45 && sill + 1.5 <= wallTop + 0.02) {
         // real opening: the geometry layer (housedetail.ts) fills it with reveal, frame and glass
@@ -1160,7 +1171,7 @@ export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q:
   for (const b of infos) if (isRemiza(b) && b.footprint.length >= 3) group.add(remizaDetails(b, res.walls?.geometry, hm));
   if (hi) {
     const plain = infos.map((b, i) => isOutbuilding(b, facFrac[i]));
-    group.add(buildHouseDetails(res.walls?.geometry, res.roofs?.geometry, infos, { all: false, terrain: (x, z) => (hm ? hm.at(x, z) : 0), hasPorch: (b) => !!b.look?.extras?.porch, plain, lf, isRemiza }));
+    group.add(buildHouseDetails(res.walls?.geometry, res.roofs?.geometry, infos, { all: true, terrain: (x, z) => (hm ? hm.at(x, z) : 0), hasPorch: (b) => !!b.look?.extras?.porch, plain, lf, isRemiza }));
   }
   const det = buildingDetails(infos, lf, res.walls?.geometry, roads);
   if (det) group.add(det);
