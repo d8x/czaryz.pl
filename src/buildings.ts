@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BuildingInfo, Road } from './assets';
 import type { Quality } from './quality';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildHouseDetails } from './housedetail';
 import { getMaterials, layerMeans, layerTiles, type Materials } from './materials';
 
 // Rural Polish plaster palette (sRGB), with repeats as weights: whites/creams dominate, pastel yellow/green/blue, grey cement render.
@@ -84,7 +86,7 @@ function makeLookup(infos: BuildingInfo[], facFrac: Float32Array, lf: Float32Arr
     const h = hashStr(b.id || String(i));
     const o = i * TPB * 4;
     const remiza = isRemiza(b);
-    const lk = remiza || b.source === 'construction' ? undefined : b.look;
+    const lk = b.source === 'construction' ? undefined : b.look;
     let wall = pickWall(b, h, facFrac[i] ?? 1);
     let roofLayer = pickRoof(b, h, remiza);
     let tint = 0;
@@ -124,7 +126,7 @@ function makeLookup(infos: BuildingInfo[], facFrac: Float32Array, lf: Float32Arr
     else data[o + 20] = -1;
     data[o + 23] = lk?.storeys ?? 0;
     // texel 6: plinth colour + flags (1 plinth colour, 2 tint all wall materials with the surveyed colour, 4 survey window layout)
-    let flags = tint | (lay ? 4 : 0);
+    let flags = tint | (lay ? 4 : 0) | (remiza ? 16 : 0);   // 16 = window openings filled by the geometry layer (step 1: remiza only)
     if (lk?.wall?.plinthRgb) { const pr = lk.wall.plinthRgb; c.setRGB(pr[0] / 255, pr[1] / 255, pr[2] / 255, THREE.SRGBColorSpace); data[o + 24] = c.r; data[o + 25] = c.g; data[o + 26] = c.b; flags |= 1; }
     data[o + 27] = flags;
     // texel 7: window surround ("opaski") colour (r < 0 = none), ivy on the back walls
@@ -160,6 +162,11 @@ float lumaOf(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float gGlassOut = 0.0;
 float gMetalOut = 0.0;
 float h11(float n){ return fract(sin(n*127.1)*43758.5453); }
+float hwin(int a, int b, int c, int d){
+  uint x = uint(a)*747796405u + uint(b)*2891336453u + uint(c)*277803737u + uint(d)*3266489917u;
+  x ^= x >> 16; x *= 2246822519u; x ^= x >> 13; x *= 3266489917u; x ^= x >> 16;
+  return float(x >> 8) / 16777216.0;
+}
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float vnoise(vec2 p){
   vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -363,7 +370,7 @@ float gGlass = 0.0;
     int dmode = int(L4.z + 0.5);
     bool lkWall = lkWin && fac > 0.5 && abs(wl - L4.w) < 0.06;
     float uxL = w.x - vWall.x;
-    float cellsG = 0.0, cells1 = 0.0, cellDoor = -1.0, luDoor = lu;
+    float cellsG = 0.0, cells1 = 0.0, cellDoor = -1.0, luDoor = lu, cwD = CELL;
     if (lkWin) {
       bool dOn = dmode >= 1 && dmode <= 3;
       if (lkWall) {
@@ -372,6 +379,7 @@ float gGlass = 0.0;
         cells1 = (L4.y >= 0.5 && L4.y == L4.x && dOn) ? cellsG : max(L4.y, 0.0);
         cellDoor = !dOn ? -1.0 : dmode == 1 ? 0.0 : dmode == 3 ? cellsG - 1.0 : floor(cellsG*0.5);
         float cwG = wl / max(cellsG, 1.0);
+        cwD = cwG;
         float cdG = floor(uxL / cwG);
         door = dOn && cdG == cellDoor && cdG >= 0.0 && cdG < cellsG;
         luDoor = 1.75 + (uxL - (cdG + 0.5)*cwG);
@@ -389,25 +397,26 @@ float gGlass = 0.0;
     const vec3 REDC = vec3(0.86, 0.085, 0.065);   // #d9473f, lifted a little: the north facade is in shade
     if (remiza && fac > 0.5) {
       // three bright red stripes at window height (v 0.9 - 2.0) separated by thin light lines; light grey wall elsewhere
-      float sv = (w.y - 0.9) / 1.1 * 3.0;
+      float sv = (w.y - 1.15) / 1.6 * 3.0;
       float inBand = step(0.0, sv) * step(sv, 3.0);
       float line = smoothstep(0.05, 0.09, abs(fract(sv) - 0.0)) * smoothstep(0.05, 0.09, 1.0 - fract(sv));
       col = mix(col, REDC * (0.97 + 0.06*n), inBand * line);
     }
     for (int fl = 0; fl < 2; fl++) {
-      float sill = fl == 0 ? 0.9 : 3.65;
-      float cuF = cu, luF = lu; bool inF = inWall; bool doorCell = door;
+      float sill = fl == 0 ? (remiza ? 1.3 : 0.9) : 3.65;
+      float cuF = cu, luF = lu; bool inF = inWall; bool doorCell = door; float cwF = CELL;
       if (lkWall) {
         float nF = fl == 0 ? cellsG : cells1;
         float cw = wl / max(nF, 1.0);
+        cwF = cw;
         cuF = floor(uxL / cw); luF = 1.75 + (uxL - (cuF + 0.5)*cw);
         inF = nF > 0.5 && wl >= 2.5 && cuF >= 0.0 && cuF < nF;
         doorCell = fl == 0 && door;
-      } else if (lkWin) { doorCell = false; }
+      } else if (lkWin) { doorCell = door; }
       if (!inF || (!(lkWall && fl == 1) && sill + 1.4 > eave - 0.25)) continue;
       if (fl == 0 && doorCell) continue;
       if (fl == 1 && (nFloors > 0.5 ? nFloors < 1.5 : eave < 5.4)) continue;
-      if (h11(cuF*3.1 + seed*91.7 + float(fl)*5.3 + fac*17.0) > prob) continue;
+      if (hwin(int(cuF), fl, fac > 0.5 ? 1 : 0, int(seed*1000.0 + 0.5)) > prob) continue;
       vec2 p = vec2(luF, w.y);
       const float ft = 0.065;
       vec2 lo = vec2(1.08, sill - 0.02), hi = vec2(2.42, sill + 1.42);
@@ -420,6 +429,15 @@ float gGlass = 0.0;
       float curtain = step(0.55, h11(cuF + seed*33.0 + float(fl)*9.0)) * L3.z;
       vec3 room = mix(vec3(0.02, 0.025, 0.03), vec3(0.34, 0.28, 0.2) * (0.6 + 0.4*h11(cuF*7.0 + seed)), curtain);
       float rev = smoothstep(hi.y - ft - 0.14, hi.y - ft, p.y) * 0.5 + (1.0 - smoothstep(lo.x + ft, lo.x + ft + 0.1, p.x)) * 0.3;
+      #ifdef BLD_HOLES
+      if ((lfl & 16) != 0 && cwF >= 1.45 && sill + 1.5 <= wallTop + 0.02) {
+        // real opening: the geometry layer (housedetail.ts) fills it with reveal, frame and glass
+        if (outer > 0.5) discard;
+        col = mix(col, col*0.78, under*0.9);
+        col = mix(col, vec3(0.62, 0.61, 0.58) * (0.9 + 0.1*seed), sillR);
+        continue;
+      }
+      #endif
       col = mix(col, col*0.78, under*0.9);
       col = mix(col, col*0.9, surround * (1.0 - outer) * 0.5);
       if (L7.x >= 0.0) col = mix(col, L7.rgb, rect(p, lo - vec2(0.15), hi + vec2(0.15)) * (1.0 - outer));   // surveyed window surround
@@ -435,7 +453,14 @@ float gGlass = 0.0;
       vec3 ivc = vec3(0.025, 0.075, 0.02) * (0.6 + 0.8*vnoise(w*11.0));
       col = mix(col, ivc, iv * 0.88 * (1.0 - smoothstep(eave*0.8, eave, w.y)));
     }
-    if (door) {
+    bool doorHole = false;
+    #ifdef BLD_HOLES
+    doorHole = door && (lfl & 8) != 0 && cwD >= 1.45 && 2.22 <= wallTop + 0.02;
+    #endif
+    if (doorHole) {
+      vec2 p = vec2(luDoor, w.y);
+      if (rect(p, vec2(1.08, 0.0), vec2(2.42, 2.22)) > 0.5) discard;
+    } else if (door) {
       vec2 p = vec2(luDoor, w.y);
       float doorColId = doorId;
       vec3 dc = doorColId < 0.5 ? vec3(0.13, 0.058, 0.026) : doorColId < 1.5 ? vec3(0.028, 0.085, 0.045) : doorColId < 2.5 ? vec3(0.62, 0.61, 0.58) : vec3(0.03, 0.055, 0.115);
@@ -550,7 +575,7 @@ function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasCol
     roughness: kind === 'walls' ? 0.95 : 0.7, metalness: 0, side: THREE.DoubleSide, vertexColors: hasColor,
   });
   mat.defines = {};
-  if (hi) mat.defines.BLD_HI = '';
+  if (hi) { mat.defines.BLD_HI = ''; if (kind === 'walls') mat.defines.BLD_HOLES = ''; }
   const grp = tex ? (kind === 'walls' ? tex.walls : tex.roofs) : null;
   if (grp) { mat.defines.USE_TEX = ''; if (grp.nr) mat.defines.TEX_N = ''; }
   const isRoof = kind === 'roofs';
@@ -770,6 +795,19 @@ function remizaDetails(b: BuildingInfo, walls: THREE.BufferGeometry | undefined,
   quad([[-0.78, 0.0, D + 0.03], [0.78, 0.0, D + 0.03], [0.78, 2.15, D + 0.03], [-0.78, 2.15, D + 0.03]], 0x4a2a16);
   quad([[-W - 0.3, H - 0.1, -0.1], [-W - 0.3, H - 0.1, D + 0.3], [0, RIDGE, D + 0.3], [0, RIDGE, -0.1]], ROOF);
   quad([[0, RIDGE, -0.1], [0, RIDGE, D + 0.3], [W + 0.3, H - 0.1, D + 0.3], [W + 0.3, H - 0.1, -0.1]], ROOF);
+  const WHITE = 0xe9e8e4, RED = 0xb5332e;
+  const bx = (x0: number, x1: number, y0b: number, y1b: number, z0: number, z1: number, hex: number) => {
+    quad([[x0, y0b, z1], [x1, y0b, z1], [x1, y1b, z1], [x0, y1b, z1]], hex); quad([[x1, y0b, z0], [x1, y0b, z1], [x1, y1b, z1], [x1, y1b, z0]], hex);
+    quad([[x0, y0b, z0], [x0, y0b, z1], [x0, y1b, z1], [x0, y1b, z0]], hex); quad([[x0, y1b, z0], [x1, y1b, z0], [x1, y1b, z1], [x0, y1b, z1]], hex);
+  };
+  const tgr = Math.max(0, (hm ? hm.at(at(tDoor, D + 0.3).x, at(tDoor, D + 0.3).z) : y0) - y0);
+  bx(-1.1, -0.95, 0, 2.38, D, D + 0.08, RED); bx(0.95, 1.1, 0, 2.38, D, D + 0.08, RED); bx(-1.1, 1.1, 2.3, 2.38, D, D + 0.08, RED);   // protruding door frame: the leaf sits recessed
+  bx(-0.78, 0.78, 1.05, 1.1, D + 0.03, D + 0.05, 0x2a160a); bx(-0.78, 0.78, 1.5, 1.55, D + 0.03, D + 0.05, 0x2a160a);                  // leaf panels
+  bx(-1.35, 1.35, Math.min(0, tgr) - 0.25, Math.max(0.17, tgr + 0.14), D, D + 0.55, 0xa9a7a1);                                           // concrete step
+  quad([[-W - 0.3, H - 0.22, D + 0.3], [-W - 0.3, H - 0.1, D + 0.3], [0, RIDGE, D + 0.3], [0, RIDGE - 0.12, D + 0.3]], WHITE);             // fascia
+  quad([[0, RIDGE - 0.12, D + 0.3], [0, RIDGE, D + 0.3], [W + 0.3, H - 0.1, D + 0.3], [W + 0.3, H - 0.22, D + 0.3]], WHITE);
+  quad([[-W - 0.3, H - 0.22, -0.1], [-W - 0.3, H - 0.22, D + 0.3], [0, RIDGE - 0.12, D + 0.3], [0, RIDGE - 0.12, -0.1]], 0xdcdad4);         // soffit
+  quad([[0, RIDGE - 0.12, -0.1], [0, RIDGE - 0.12, D + 0.3], [W + 0.3, H - 0.22, D + 0.3], [W + 0.3, H - 0.22, -0.1]], 0xdcdad4);
   const world: number[] = [];
   const pc = at(tDoor, 0);
   for (let i = 0; i < pos.length; i += 3) {
@@ -797,6 +835,13 @@ function remizaDetails(b: BuildingInfo, walls: THREE.BufferGeometry | undefined,
       door.rotation.y = Math.atan2(east.nx, east.nz);
       door.castShadow = false; door.frustumCulled = false;
       grp.add(door);
+      // concrete frame standing proud of the leaf, so the door reads as recessed
+      const part = (w: number, h2: number, x: number, y: number) => new THREE.BoxGeometry(w, h2, 0.12).translate(x, y, 0.06);
+      const fr = new THREE.Mesh(
+        mergeGeometries([part(0.2, DH + 0.22, -DW / 2 - 0.1, (DH + 0.22) / 2), part(0.2, DH + 0.22, DW / 2 + 0.1, (DH + 0.22) / 2), part(DW + 0.4, 0.22, 0, DH + 0.11)])!,
+        new THREE.MeshStandardMaterial({ color: 0x9c9a95, roughness: 0.9 }));
+      fr.position.set(mx, y0, mz); fr.rotation.y = door.rotation.y; fr.castShadow = true; fr.receiveShadow = true; fr.frustumCulled = false;
+      grp.add(fr);
     }
   }
 
@@ -1113,7 +1158,12 @@ export async function buildBuildings(glb: ArrayBuffer, infos: BuildingInfo[], q:
     group.add(mesh);
   }
   for (const b of infos) if (isRemiza(b) && b.footprint.length >= 3) group.add(remizaDetails(b, res.walls?.geometry, hm));
+  if (hi) {
+    const plain = infos.map((b, i) => isOutbuilding(b, facFrac[i]));
+    group.add(buildHouseDetails(res.walls?.geometry, res.roofs?.geometry, infos, { all: false, terrain: (x, z) => (hm ? hm.at(x, z) : 0), hasPorch: (b) => !!b.look?.extras?.porch, plain, lf, isRemiza }));
+  }
   const det = buildingDetails(infos, lf, res.walls?.geometry, roads);
   if (det) group.add(det);
   return res;
 }
+
