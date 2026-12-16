@@ -24,7 +24,7 @@ function noiseTexture(): THREE.CanvasTexture {
 }
 
 const COLORS: Record<string, THREE.Color> = {
-  asphalt: new THREE.Color(0xa7a29a),   // lighter warm grey (the street-level photo shows worn pale asphalt)
+  asphalt: new THREE.Color(0x8c8f93),   // worn mid grey, slightly cool to offset the warm sun (the street-level photo shows worn pale asphalt)
   track: new THREE.Color(0x8a6e4b),
   path: new THREE.Color(0x9a8260),
 };
@@ -159,7 +159,7 @@ float cracks(vec2 p){
           vec3 a2 = texture(tGndA, vec3(tp * 0.31 / tl + 0.43, float(sl))).rgb;   // second, larger scale against visible tiling
           if (sl == 3) {   // worn warm-grey asphalt: only the texture's relative variation is used, the base is a fixed pale grey
             vec3 rt = sqrt(a1 * a2) / uGMean[3]; float rl = dot(rt, vec3(0.333));
-            diffuseColor.rgb = vec3(0.45, 0.455, 0.46) * clamp(mix(vec3(rl), rt, 0.2), 0.55, 1.5);
+            diffuseColor.rgb = vec3(0.285, 0.30, 0.32) * clamp(mix(vec3(rl), rt, 0.08), 0.6, 1.4);
           } else diffuseColor.rgb = sqrt(a1 * a2);
           if (sl == 2) { float lm = dot(diffuseColor.rgb, vec3(0.33)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lm) * vec3(1.05, 0.97, 0.86), 0.55) * 0.58; } // grey-brown gravel, not near-white
         }
@@ -190,7 +190,7 @@ float cracks(vec2 p){
           float tyre = (smoothstep(0.09, 0.0, abs(c - 0.24)) + smoothstep(0.09, 0.0, abs(c - 0.76))) * (0.4 + 0.6*rn(wp*vec2(0.35, 0.35))) * strip;
           float wear = 0.05*smoothstep(0.08, 0.0, c)*strip - 0.07*tyre + 0.14*(rn(vec2(wp.x*0.07, wp.y*0.07)) - 0.5);
           float k = (0.86 + 0.28*g) * (1.0 - 0.22*edge + wear);
-          k *= mix(1.0, 0.72, isPatch) * (1.0 - 0.25*patchEdge);
+          k *= mix(1.0, 0.87, isPatch) * (1.0 - 0.15*patchEdge);
           ${detail ? 'k *= 1.0 - 0.38 * cracks(wp) * near;' : ''}
           // crumbling edge + gravel shoulder
           float crumb = smoothstep(0.78, 0.9, c) * (0.5 + 0.5*rn(wp*9.0));
