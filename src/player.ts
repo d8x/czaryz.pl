@@ -3,6 +3,7 @@ import type { Heightmap } from './terrain';
 import type { Collision } from './collision';
 
 export const EYE = 1.7, RADIUS = 0.3;
+const WALK = 1.4, JOG = 4, RUN = 8; // m/s; JOG = touch stick pushed to the edge, RUN = Shift / touch run button
 
 export class Player {
   pos = new THREE.Vector3();
@@ -39,8 +40,8 @@ export class Player {
   get speed() {
     if (this.fast) return 15;
     const am = Math.hypot(this.ax, this.ay);
-    if (am > 0) return (this.touchRun || am > 0.92 ? 4 : 1.4) * Math.max(am, 0.25); // edge of the stick = run
-    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 4 : 1.4;
+    if (am > 0) return (this.touchRun ? RUN : am > 0.92 ? JOG : WALK) * Math.max(am, 0.25); // edge of the stick = run
+    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? RUN : WALK;
   }
   update(dt: number, active: boolean) {
     if (active) {
