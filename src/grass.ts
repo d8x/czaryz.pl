@@ -1,3 +1,4 @@
+import { buildJunctions, roadWidth, isAsphalt } from './junction';
 import * as THREE from 'three';
 import type { Assets } from './assets';
 import type { Quality } from './quality';
@@ -30,12 +31,20 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
   cx.fillStyle = '#000'; cx.fillRect(0, 0, mw, mh);
   const X = (x: number) => (x - x0) * MPM, Z = (z: number) => (z - z0) * MPM;
   cx.strokeStyle = '#fff'; cx.fillStyle = '#fff'; cx.lineCap = 'round'; cx.lineJoin = 'round';
+  const J = buildJunctions(a.roads);
+  const junctionPath = (j: { verts: { x: number; z: number }[] }) => {
+    cx.beginPath();
+    j.verts.forEach((v, i) => (i ? cx.lineTo(X(v.x), Z(v.z)) : cx.moveTo(X(v.x), Z(v.z))));
+    cx.closePath();
+  };
   for (const r of a.roads) {
-    cx.lineWidth = (r.width + 1.4) * MPM;
+    cx.lineWidth = (roadWidth(r) + 1.4) * MPM;
     cx.beginPath();
     r.pts.forEach((p, i) => (i ? cx.lineTo(X(p[0]), Z(p[2])) : cx.moveTo(X(p[0]), Z(p[2]))));
     cx.stroke();
   }
+  cx.lineWidth = 1.4 * MPM;
+  for (const j of J.junctions) { junctionPath(j); cx.fill(); cx.stroke(); }
   cx.lineWidth = 2.4 * MPM;
   for (const b of a.buildings) {
     if (b.footprint.length < 3) continue;
@@ -53,12 +62,15 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
   // verge layer: soft band around roads (long grass + wildflowers grow here)
   cx.fillStyle = '#000'; cx.fillRect(0, 0, mw, mh);
   cx.filter = `blur(${Math.round(2.5 * MPM)}px)`;
-  cx.strokeStyle = '#fff'; cx.lineWidth = 9 * MPM;
+  cx.strokeStyle = '#fff'; cx.fillStyle = '#fff';
   for (const r of a.roads) {
+    cx.lineWidth = (roadWidth(r) + (isAsphalt(r) ? 8 : 4)) * MPM;
     cx.beginPath();
     r.pts.forEach((p, i) => (i ? cx.lineTo(X(p[0]), Z(p[2])) : cx.moveTo(X(p[0]), Z(p[2]))));
     cx.stroke();
   }
+  cx.lineWidth = 8 * MPM;
+  for (const j of J.junctions) { junctionPath(j); cx.fill(); cx.stroke(); }
   cx.filter = 'none';
   const vg = cx.getImageData(0, 0, mw, mh).data;
 
@@ -69,7 +81,14 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
     let d = Math.min(Math.max((greenness + 8) / 16, 0), 1);
     if (g > 205) d = 0;                                   // very bright: roofs/concrete/sun glare
     d *= 1 - Math.min(blocked[i * 4] / 200, 1);
-    data[i * 4] = r; data[i * 4 + 1] = g; data[i * 4 + 2] = b;
+    let rr = r, gg = g, bb = b;
+    {  // sandy / dry ortho pixels in the verge band beside asphalt are mown grass in reality (photo): grow tufts there too, green-tinted
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), sat = (mx - mn) / (mx + 1);
+      const sandy = sat > 0.09 && mx > 95 && mx < 215 && greenness < 3 ? 1 : 0;
+      const vv = Math.min(vg[i * 4] / 160, 1) * (1 - Math.min(blocked[i * 4] / 200, 1)) * sandy;
+      if (vv > 0) { d = Math.max(d, 0.9 * vv); rr = r + (96 - r) * vv * 0.6; gg = g + (108 - g) * vv * 0.6; bb = b + (58 - b) * vv * 0.6; }
+    }
+    data[i * 4] = rr; data[i * 4 + 1] = gg; data[i * 4 + 2] = bb;
     data[i * 4 + 3] = Math.round(d * 255);
     verge[i] = vg[i * 4];
   }

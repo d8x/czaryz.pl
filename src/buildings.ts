@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BuildingInfo, Road } from './assets';
 import type { Quality } from './quality';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildHouseDetails } from './housedetail';
+import { buildHouseDetails, GLASS_GLSL } from './housedetail';
 import { getMaterials, layerMeans, layerTiles, type Materials } from './materials';
 
 // Rural Polish plaster palette (sRGB), with repeats as weights: whites/creams dominate, pastel yellow/green/blue, grey cement render.
@@ -159,7 +159,7 @@ uniform float uTile[8];
 uniform vec3 uMean[8];
 float lumaOf(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 #endif
-float gGlassOut = 0.0;
+float gGlassOut = 0.0; float gGlassSeedOut = 0.0;
 float gMetalOut = 0.0;
 float h11(float n){ return fract(sin(n*127.1)*43758.5453); }
 float hwin(int a, int b, int c, int d){
@@ -227,7 +227,7 @@ varying float vFacade;
 `;
 
 const WALL_FRAG = /* glsl */`
-float gGlass = 0.0;
+float gGlass = 0.0; float gGlassSeed = 0.0;
 {
   int bi = int(vB + 0.5);
   vec4 L0 = lookup(bi*8), L1 = lookup(bi*8+1), L3 = lookup(bi*8+3);
@@ -457,6 +457,7 @@ float gGlass = 0.0;
       col = mix(col, room * (1.0 - rev), inner);
       col = mix(col, frameC * 0.92, mull * outer);
       gGlass = max(gGlass, inner * (1.0 - mull));
+      if (inner * (1.0 - mull) > 0.5) gGlassSeed = h11(cuF * 5.0 + seed * 17.0 + float(fl) * 3.0);
     }
     if (L7.w > 0.5 && fac < 0.5) {
       // ivy on the courtyard walls: darker green overlay, denser low on the wall
@@ -488,7 +489,7 @@ float gGlass = 0.0;
     }
   }
   diffuseColor.rgb = col;
-  gGlassOut = gGlass;
+  gGlassOut = gGlass; gGlassSeedOut = gGlassSeed;
 }
 `;
 
@@ -604,7 +605,7 @@ function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasCol
         vB = aBuilding; vWUv = uv; vWall = ${isRoof ? 'vec3(0.0)' : 'aWall'}; ${isRoof ? 'vFacade = 0.0;' : 'vFacade = aFacade;'}`);
     const frag = isRoof ? ROOF_FRAG : WALL_FRAG;
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + COMMON_GLSL + (isRoof ? ROOF_PROFILES : ''))
+      .replace('#include <common>', '#include <common>\n' + COMMON_GLSL + GLASS_GLSL + (isRoof ? ROOF_PROFILES : ''))
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + frag)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         ${isRoof ? 'roughnessFactor = mix(0.82, 0.4, gMetalOut);' : 'roughnessFactor = mix(roughnessFactor, 0.1, gGlassOut);'}
@@ -627,7 +628,7 @@ function makeMaterial(kind: 'walls' | 'roofs', lookup: THREE.DataTexture, hasCol
           if (gGlassOut > 0.01) {
             float fr = 0.05 + 0.95 * pow(1.0 - ndv, 4.0);
             float sheen = 0.85 + 0.3 * smoothstep(0.3, 0.7, fract(vWUv.x * 0.55 + vWUv.y * 0.8));
-            totalEmissiveRadiance += gGlassOut * skyRefl(Rw) * (0.1 + fr * 0.85) * sheen;
+            totalEmissiveRadiance += gGlassOut * glassRefl(Rw, gGlassSeedOut) * (0.36 + fr * 0.9) * sheen * (0.85 + 0.3 * gGlassSeedOut);
           }`}
         }`);
   };

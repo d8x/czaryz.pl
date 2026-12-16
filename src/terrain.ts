@@ -1,3 +1,4 @@
+import { buildRoadMask } from './roadmask';
 import { fetchRetry } from './net';
 import * as THREE from 'three';
 import type { Assets } from './assets';
@@ -10,6 +11,7 @@ float tn(vec2 p){
   vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(th21(i), th21(i+vec2(1,0)), f.x), mix(th21(i+vec2(0,1)), th21(i+vec2(1,1)), f.x), f.y);
 }
+uniform sampler2D tRoadMask; uniform vec4 uMaskBox;
 float relief(vec2 p){ return tn(p*2.7)*0.6 + tn(p*9.0)*0.3 + tn(p*31.0)*0.2; }
 #ifdef USE_TEX
 uniform highp sampler2DArray tGndA;
@@ -88,6 +90,16 @@ const DETAIL_MAIN = /* glsl */`
   float meadow = (1.0 - green) * (1.0 - smoothstep(0.30, 0.55, lum)) * smoothstep(0.02, 0.07, lum);
   b = mix(b, b * vec3(0.90, 1.10, 0.76), meadow * 0.45);
   b = mix(b, b * vec3(1.06, 1.0, 0.9), (1.0 - green) * 0.15);   // soil / paths slightly warmer
+  { // verge: pale / sandy ortho pixels near asphalt (dry grass, trampled lots) -> mown grass; only a narrow shoulder (R) stays gravel
+    vec4 rm = texture2D(tRoadMask, vec2((vWP.x - uMaskBox.x) / uMaskBox.z, 1.0 - (vWP.z - uMaskBox.y) / uMaskBox.w));
+    float mxv = max(b.r, max(b.g, b.b)), mnv = min(b.r, min(b.g, b.b)); float satv = (mxv - mnv) / (mxv + 1e-3);
+    float sandy = smoothstep(0.08, 0.16, satv) * smoothstep(0.22, 0.34, lum) * (1.0 - green) * (1.0 - smoothstep(0.62, 0.8, lum));
+    float vg = rm.g * (1.0 - rm.r) * sandy;
+    vec3 gcol = vec3(0.15, 0.20, 0.075) * (0.8 + 0.5 * tn(vWP.xz * 0.8)) * (0.8 + 0.4 * tn(vWP.xz * 3.0));
+    b = mix(b, gcol * 1.9, vg * 0.85);
+    green = max(green, vg * 0.9);
+    lum = dot(b, vec3(0.2126, 0.7152, 0.0722));
+  }
   { // pale gravel / verge pixels of the ortho (near-white) -> narrow grey-brown shoulder look, irregular via noise
     float mx0 = max(b.r, max(b.g, b.b)), mn0 = min(b.r, min(b.g, b.b)); float sat0 = (mx0 - mn0) / (mx0 + 1e-3);
     float gm = smoothstep(0.38, 0.6, lum) * (1.0 - green) * (1.0 - smoothstep(0.10, 0.2, sat0));
@@ -242,10 +254,13 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Qualit
     t.needsUpdate = true;
     return t;
   };
+  const roadMask = buildRoadMask(a);
   const dummy = new THREE.DataTexture(new Uint8Array([90, 110, 70, 255]), 1, 1);
   dummy.colorSpace = THREE.SRGBColorSpace; dummy.needsUpdate = true;
-  const uniforms: Record<string, { value: THREE.Texture }> = {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const uniforms: Record<string, { value: any }> = {
     tOrtho: { value: mkTex(a.ortho) },
+    tRoadMask: { value: roadMask }, uMaskBox: { value: new THREE.Vector4(x0, z0, W, Hh) },
     tTile0: { value: dummy }, tTile1: { value: dummy }, tTile2: { value: dummy }, tTile3: { value: dummy },
   };
   const mat = new THREE.MeshLambertMaterial();

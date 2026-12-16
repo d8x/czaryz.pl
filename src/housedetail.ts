@@ -195,6 +195,21 @@ function covered(iv: number[][], u0: number, u1: number): boolean {
   return false;
 }
 
+/** Daytime window reflection shared by the walls shader (low / medium cutouts) and the glass geometry: hazy horizon sky above, dark treeline /
+ *  neighbouring walls below with a wobbling boundary, desaturated, different phase per window (s in 0..1). No flat blue, no mirror. */
+export const GLASS_GLSL = /* glsl */`
+vec3 glassRefl(vec3 Rw, float s){
+  float t = clamp(Rw.y, 0.0, 1.0);
+  vec3 sky = mix(vec3(0.50, 0.56, 0.62), vec3(0.30, 0.43, 0.64), pow(t, 0.6));
+  sky = mix(sky, vec3(0.78, 0.80, 0.82), smoothstep(0.55, 0.9, sin(Rw.x * 4.0 + s * 9.0) * 0.5 + 0.5) * 0.35 * smoothstep(0.1, 0.5, t));   // a hint of cloud
+  float edge = 0.03 + 0.10 * sin(Rw.x * 5.0 + s * 6.0) + 0.06 * sin(Rw.z * 9.0 + s * 3.0);
+  float sur = 1.0 - smoothstep(edge - 0.07, edge + 0.09, Rw.y);
+  vec3 env = mix(vec3(0.12, 0.15, 0.10), vec3(0.30, 0.30, 0.29), 0.5 + 0.5 * sin(Rw.x * 7.0 + s * 5.0 + Rw.z * 3.0));
+  vec3 c = mix(sky, env, sur);
+  return mix(vec3(dot(c, vec3(0.333))), c, 0.85);
+}
+`;
+
 export function buildHouseDetails(walls: THREE.BufferGeometry | undefined, roofs: THREE.BufferGeometry | undefined, infos: BuildingInfo[], o: DetailOpts): THREE.Group {
   const grp = new THREE.Group();
   grp.name = 'houseDetail';
@@ -203,13 +218,24 @@ export function buildHouseDetails(walls: THREE.BufferGeometry | undefined, roofs
   if (roofs) eaves(roofs, infos, o, M);
   const solid = M.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 }), 'houseDetail', true);
   if (solid) grp.add(solid);
-  const glass = GL.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.05, metalness: 0.6 }), 'glass', false);
-  if (glass) {
-    // scene.environment ignores envMapIntensity: bind it explicitly so the panes can reflect the sky a bit harder than the walls
-    const mat = glass.material as THREE.MeshStandardMaterial;
-    glass.onBeforeRender = (_r, scene) => { if (!mat.envMap && scene.environment) { mat.envMap = scene.environment; mat.envMapIntensity = 2.4; mat.needsUpdate = true; } };
-    grp.add(glass);
-  }
+  // dielectric pane over a dark neutral room (vertex colour); the daytime reflection (fresnel, per-window phase) is added as emission
+  const gmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0 });
+  gmat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + GLASS_GLSL)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          vec3 Vv = normalize(vViewPosition);
+          float ndv = clamp(abs(dot(normal, Vv)), 0.0, 1.0);
+          vec3 Rw = inverseTransformDirection(reflect(-Vv, normal), viewMatrix);
+          float s = fract(sin(dot(vColor.rg, vec2(12.9898, 78.233)) + vColor.b * 37.7) * 43758.5453);
+          float fr = 0.05 + 0.95 * pow(1.0 - ndv, 4.0);
+          totalEmissiveRadiance += glassRefl(Rw, s) * (0.36 + 0.9 * fr) * (0.85 + 0.3 * s);
+        }`);
+  };
+  gmat.customProgramCacheKey = () => 'houseglass1';
+  const glass = GL.mesh(gmat, 'glass', false);
+  if (glass) grp.add(glass);
   return grp;
 }
 
@@ -270,7 +296,9 @@ function windows(walls: THREE.BufferGeometry, infos: BuildingInfo[], o: DetailOp
       const panes = farm ? [[cx0, cx1, cy0, my - 0.02], [cx0, cx1, my + 0.02, cy1]] : [[cx0, mx - 0.02, cy0, my - 0.02], [mx + 0.02, cx1, cy0, my - 0.02], [cx0, mx - 0.02, my + 0.02, cy1], [mx + 0.02, cx1, my + 0.02, cy1]];
       for (const p of panes) {
         const top = p[2] > my;
-        const col = curtain ? (top ? shade(cream, 0.8) : cream) : top ? 0x24384a : 0x2e475e;
+        const wv = hwin(s.cell, 13, g.bi, c.seedI), wt = hwin(s.cell, 17, g.bi, c.seedI);
+        const room = shade((wt < 0.5 ? 0x1c1d1f : 0x1f1e1c), 0.7 + 0.8 * wv);   // dark neutral interior, slightly cool or warm per window
+        const col = curtain ? (top ? shade(cream, 0.7) : shade(cream, 0.85)) : top ? room : shade(room, 1.25);
         GL.quad(f.p(p[0], p[2], zf - 0.02), f.p(p[1], p[2], zf - 0.02), f.p(p[1], p[3], zf - 0.02), f.p(p[0], p[3], zf - 0.02), f.n, col);
       }
       // frame bars (flat) and mullions
