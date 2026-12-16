@@ -1,3 +1,4 @@
+import { fetchRetry } from './net';
 // Photo-based CC0 PBR textures (ambientCG / Poly Haven, see public/textures/CREDITS.md).
 // Each group (walls, roofs, ground, bark) is one vertical strip image per kind, uploaded as a texture array:
 //   <group>_a.jpg   albedo (sRGB)             (all qualities; the low set is 512 px)
@@ -26,7 +27,7 @@ export function layerMeans(g: TexGroup): THREE.Vector3[] {
 export const layerTiles = (g: TexGroup): number[] => g.layers.map((l) => l.tile);
 
 async function fetchBlob(url: string, onProgress: (f: number) => void): Promise<Blob> {
-  const res = await fetch(url);
+  const res = await fetchRetry(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const total = Number(res.headers.get('content-length')) || 0;
   if (!res.body || !total) { const b = await res.blob(); onProgress(1); return b; }
@@ -94,7 +95,7 @@ export async function loadMaterials(q: Quality, onProgress: (f: number, label: s
     const size = low ? 512 : 1024;
     const dir = `textures/${low ? '512' : '1k'}/`;
     const aniso = Math.min(renderer?.capabilities.getMaxAnisotropy() ?? 4, low ? 4 : 8);
-    const manifest = await (await fetch('textures/manifest.json')).json() as { groups: Record<string, TexLayer[]> };
+    const manifest = await (await fetchRetry('textures/manifest.json')).json() as { groups: Record<string, TexLayer[]> };
     const names = ['walls', 'roofs', 'ground', 'bark'] as const;
     const files: { key: string; url: string }[] = [];
     for (const g of names) {

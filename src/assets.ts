@@ -1,3 +1,4 @@
+import { fetchRetry } from './net';
 export interface Meta {
   origin: { E0: number; N0: number; H0: number; crs: string };
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -53,7 +54,7 @@ export interface Assets {
 }
 
 async function fetchBytes(url: string, onProgress: (f: number) => void): Promise<ArrayBuffer> {
-  const res = await fetch(url);
+  const res = await fetchRetry(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const total = Number(res.headers.get('content-length')) || 0;
   if (!res.body || !total) {

@@ -1,3 +1,4 @@
+import { fetchRetry } from './net';
 import * as THREE from 'three';
 import type { Assets } from './assets';
 import type { Quality } from './quality';
@@ -273,7 +274,7 @@ export function buildTerrain(a: Assets, renderer: THREE.WebGLRenderer, q: Qualit
   m.frustumCulled = false;
 
   // Optional v2 texture variants (meta.terrain.textures). Loaded here so assets.ts stays untouched.
-  const loadImg = (file: string) => fetch(a.base + file).then((r) => {
+  const loadImg = (file: string) => fetchRetry(a.base + file).then((r) => {
     if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
     return r.blob();
   }).then((b) => createImageBitmap(b, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
