@@ -37,3 +37,12 @@ Direct download links used: `https://ambientcg.com/get?file=<AssetId>_1K-JPG.zip
 composited into a tileable clump (`scripts/process-textures.py`).
 
 The street-view reference photo used for the fire station look is Google imagery used only as a visual reference; it is not part of the repository.
+
+## Sky (HDRI)
+
+| Use | Asset id | Source URL | Licence |
+|---|---|---|---|
+| sky background + sun-less environment map (`public/hdri/`) | kloofendal_48d_partly_cloudy_puresky (Greg Zaal, sky edit Jarod Guest) | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 1.0 |
+
+`scripts/fetch-hdri.py` downloads the 4k HDR (same URL checks as fetch-textures.py); `scripts/process-hdri.py` rotates it so the sun sits at azimuth 113 deg and packs
+`sky_4k.jpg` (medium/high), `sky_1k.jpg` (low), `env.hdr` (128x64, medium/high only).

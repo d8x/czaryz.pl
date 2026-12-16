@@ -59,7 +59,7 @@ async function main() {
   const hm = new Heightmap(assets);
   let minY = Infinity;
   for (let i = 0; i < assets.heights.length; i++) if (assets.heights[i] < minY) minY = assets.heights[i];
-  const env = buildEnv(scene, minY, quality);
+  const env = buildEnv(scene, minY, quality, renderer);
   const terrain = buildTerrain(assets, renderer, quality);
   scene.add(terrain);
   scene.add(buildRoads(assets.roads, hm, quality));
@@ -70,6 +70,7 @@ async function main() {
   if (assets.props) scene.add(buildProps(assets.props, hm, quality));
   scene.add(buildTrees(assets.trees, meta, quality));
   await terrain.userData.ready;
+  await env.ready;
 
   const g = { scene, camera, renderer, quality } as Record<string, unknown>;
   (window as unknown as Record<string, unknown>).__g = g;
