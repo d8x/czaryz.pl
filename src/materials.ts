@@ -11,7 +11,7 @@ export interface TexLayer { name: string; id: string; tile: number; mean: [numbe
 export interface TexGroup { a: THREE.DataArrayTexture; nr: THREE.DataArrayTexture | null; layers: TexLayer[] }
 export interface Materials {
   walls: TexGroup; roofs: TexGroup; ground: TexGroup; bark: TexGroup;
-  leaves: THREE.Texture | null; needles: THREE.Texture | null;
+  foliage: THREE.Texture | null;   // 4x2 atlas of alpha cards (see scripts/process-foliage.py)
   normals: boolean;
   size: number;
 }
@@ -72,8 +72,8 @@ async function stripToArray(blob: Blob, size: number, layers: number, srgb: bool
 async function loadFoliage(blob: Blob, aniso: number): Promise<THREE.Texture> {
   const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: 'flipY' });
   const t = new THREE.Texture(bmp as unknown as TexImageSource);
-  t.colorSpace = THREE.NoColorSpace;   // used as a multiplier
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   t.anisotropy = aniso;
@@ -101,7 +101,7 @@ export async function loadMaterials(q: Quality, onProgress: (f: number, label: s
       files.push({ key: g + 'a', url: dir + g + '_a.jpg' });
       if (!low && g !== 'bark') files.push({ key: g + 'nr', url: dir + g + '_nr.jpg' });   // bark: albedo only (triplanar on thin trunks)
     }
-    if (!low) files.push({ key: 'leaves', url: dir + 'leaves.webp' }, { key: 'needles', url: dir + 'needles.webp' });
+    if (!low) files.push({ key: 'foliage', url: dir + 'foliage.webp' });
     const prog: Record<string, number> = {};
     const rep = (k: string) => (f: number) => {
       prog[k] = f;
@@ -120,8 +120,7 @@ export async function loadMaterials(q: Quality, onProgress: (f: number, label: s
     }
     const m: Materials = {
       walls: groups.walls, roofs: groups.roofs, ground: groups.ground, bark: groups.bark,
-      leaves: low ? null : await loadFoliage(blobs.leaves, aniso),
-      needles: low ? null : await loadFoliage(blobs.needles, aniso),
+      foliage: low ? null : await loadFoliage(blobs.foliage, aniso),
       normals: !low, size,
     };
     current = m;

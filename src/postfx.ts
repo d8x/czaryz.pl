@@ -20,7 +20,7 @@ const GradeShader = {
       vec4 t = texture2D(tDiffuse, vUv);
       vec3 c = t.rgb;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      vec3 cool = vec3(0.93, 0.99, 1.09), warm = vec3(1.07, 1.01, 0.91);
+      vec3 cool = vec3(0.97, 1.0, 1.03), warm = vec3(1.09, 1.01, 0.88);
       c *= mix(cool, warm, smoothstep(0.04, 0.9, l));
       c = mix(vec3(l), c, 1.07);
       c = mix(c, c * c * 0.9 + c * 0.1, 0.12);                       // gentle contrast

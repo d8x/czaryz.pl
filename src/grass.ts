@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Assets } from './assets';
 import type { Quality } from './quality';
 import { wind, mulberry32 } from './gfx';
+import { getMaterials } from './materials';
 
 /**
  * Instanced grass tufts around the player. One draw call. Instances live on a world-fixed jittered lattice that wraps
@@ -9,7 +10,8 @@ import { wind, mulberry32 } from './gfx';
  * tufts grow: green ortho only, never on roads, building footprints (+margin) or tree crowns.
  */
 export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | null {
-  if (!q.grass || q.grassRadius <= 0) return null;
+  const fol = getMaterials()?.foliage;
+  if (!q.grass || q.grassRadius <= 0 || !fol) return null;
   const { cols, rows, cell, x0, z0 } = a.meta.terrain;
   const W = (cols - 1) * cell, H = (rows - 1) * cell;
 
@@ -48,16 +50,28 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
     cx.fill();
   }
   const blocked = cx.getImageData(0, 0, mw, mh).data;
+  // verge layer: soft band around roads (long grass + wildflowers grow here)
+  cx.fillStyle = '#000'; cx.fillRect(0, 0, mw, mh);
+  cx.filter = `blur(${Math.round(2.5 * MPM)}px)`;
+  cx.strokeStyle = '#fff'; cx.lineWidth = 9 * MPM;
+  for (const r of a.roads) {
+    cx.beginPath();
+    r.pts.forEach((p, i) => (i ? cx.lineTo(X(p[0]), Z(p[2])) : cx.moveTo(X(p[0]), Z(p[2]))));
+    cx.stroke();
+  }
+  cx.filter = 'none';
+  const vg = cx.getImageData(0, 0, mw, mh).data;
 
-  const data = new Uint8Array(mw * mh * 4);
+  const data = new Uint8Array(mw * mh * 4), verge = new Uint8Array(mw * mh);
   for (let i = 0; i < mw * mh; i++) {
     const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
     const greenness = g - Math.max(r * 0.98, b * 1.04);   // green dominates (fields, lawns), not grey roofs/soil
-    let d = Math.min(Math.max((greenness + 5) / 16, 0), 1);
+    let d = Math.min(Math.max((greenness + 8) / 16, 0), 1);
     if (g > 205) d = 0;                                   // very bright: roofs/concrete/sun glare
     d *= 1 - Math.min(blocked[i * 4] / 200, 1);
     data[i * 4] = r; data[i * 4 + 1] = g; data[i * 4 + 2] = b;
     data[i * 4 + 3] = Math.round(d * 255);
+    verge[i] = vg[i * 4];
   }
   const mask = new THREE.DataTexture(data, mw, mh, THREE.RGBAFormat, THREE.UnsignedByteType);
   mask.colorSpace = THREE.NoColorSpace;                  // decoded manually in the shader
@@ -65,32 +79,27 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
   mask.generateMipmaps = false;
   mask.needsUpdate = true;
 
+  const vTex = new THREE.DataTexture(verge, mw, mh, THREE.RedFormat, THREE.UnsignedByteType);
+  vTex.magFilter = vTex.minFilter = THREE.LinearFilter; vTex.generateMipmaps = false; vTex.needsUpdate = true;
+
   const hTex = new THREE.DataTexture(a.heights, cols, rows, THREE.RedFormat, THREE.FloatType);
   hTex.minFilter = hTex.magFilter = THREE.NearestFilter;
   hTex.needsUpdate = true;
 
-  // ---- geometry: a tuft of 3 bent blades ----
-  const rnd = mulberry32(99);
-  const tp: number[] = [];                               // x, y(0..1 height param), z
-  for (let b = 0; b < 4; b++) {
-    const ang = (b / 4) * Math.PI + rnd() * 0.5;
-    const lean = 0.04 + rnd() * 0.09;
-    const wd = 0.034 + rnd() * 0.012;
-    const ox = (rnd() - 0.5) * 0.06, oz = (rnd() - 0.5) * 0.06;
+  // ---- geometry: three crossed alpha quads (x -0.5..0.5, y 0..1) textured from the atlas ----
+  const tp: number[] = [], tu: number[] = [];
+  const quads = [0, Math.PI / 3, 2 * Math.PI / 3];
+  for (const ang of quads) {
     const dx = Math.cos(ang), dz = Math.sin(ang);
-    const lx = -dz * lean, lz = dx * lean;
-    // blade as two stacked triangles-quads: base quad -> mid -> tip
-    const seg = [
-      [-wd, 0, 0], [wd, 0, 0], [-wd * 0.8, 0.5, 0.5], [wd * 0.8, 0.5, 0.5], [0, 1, 1],
-    ];
-    const P = seg.map(([w, y, t]) => [ox + dx * w + lx * t, y, oz + dz * w + lz * t]);
-    tp.push(...P[0], ...P[1], ...P[2], ...P[1], ...P[3], ...P[2], ...P[2], ...P[3], ...P[4]);
+    const P = [[-0.5, 0], [0.5, 0], [-0.5, 1], [0.5, 1]];
+    for (const k of [0, 1, 2, 1, 3, 2]) tp.push(P[k][0] * dx, P[k][1], P[k][0] * dz), tu.push(P[k][0] + 0.5, P[k][1]);
   }
   const ig = new THREE.InstancedBufferGeometry();
   ig.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
+  ig.setAttribute('uv', new THREE.Float32BufferAttribute(tu, 2));
 
   const R = q.grassRadius, S = 2 * R;
-  const CELLG = q.level === 'high' ? 0.4 : 0.5;   // lattice spacing: denser near the player (instances fade out toward the radius)
+  const CELLG = q.level === 'high' ? 0.3 : 0.4;   // lattice spacing; instances thin out and grow toward the radius
   const n1 = Math.ceil(S / CELLG);
   const count = n1 * n1;
   const off = new Float32Array(count * 4);
@@ -111,16 +120,18 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
     uSize: { value: n1 * CELLG },
     uRadius: { value: R },
     uMask: { value: mask },
+    uVerge: { value: vTex },
     uHeight: { value: hTex },
+    uTex: { value: fol },
     uGeom: { value: new THREE.Vector4(x0, z0, W, H) },
     uGrid: { value: new THREE.Vector3(cols, rows, cell) },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, side: THREE.DoubleSide,
     vertexShader: /* glsl */`
-      uniform float uTime, uSize, uRadius; uniform vec2 uCenter; uniform sampler2D uMask, uHeight; uniform vec4 uGeom; uniform vec3 uGrid;
+      uniform float uTime, uSize, uRadius; uniform vec2 uCenter; uniform sampler2D uMask, uVerge, uHeight; uniform vec4 uGeom; uniform vec3 uGrid;
       attribute vec4 aOff;
-      varying vec3 vCol; varying float vT;
+      varying vec3 vCol; varying vec2 vUv; varying float vFlower;
       #include <fog_pars_vertex>
       float hgt(vec2 p){
         vec2 g = clamp((p - uGeom.xy) / uGrid.z, vec2(0.0), vec2(uGrid.x - 1.001, uGrid.y - 1.001));
@@ -133,39 +144,53 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
         vec2 org = uCenter - 0.5 * uSize;
         vec2 wxz = org + mod(aOff.xy - org, uSize);
         float dist = length(wxz - uCenter);
-        vec4 m = texture2D(uMask, (wxz - uGeom.xy) / uGeom.zw);
+        vec2 muv = (wxz - uGeom.xy) / uGeom.zw;
+        vec4 m = texture2D(uMask, muv);
+        float verge = texture2D(uVerge, muv).r;
         float dens = m.a;
-        float fadeD = 1.0 - smoothstep(uRadius * 0.65, uRadius, dist);
-        float alive = step(aOff.z * 0.9 + 0.05, dens) * step(0.02, fadeD);
-        if (alive < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vT = 0.0; return; }
-        float hh = (0.14 + 0.2 * aOff.w) * (0.6 + 0.4 * dens) * fadeD;
+        float fadeD = 1.0 - smoothstep(uRadius * 0.7, uRadius, dist);
+        float thin = mix(1.0, 0.45, smoothstep(uRadius * 0.25, uRadius * 0.9, dist));    // sparser (but bigger clumps) further out
+        float alive = step(aOff.z * 0.92 + 0.04, dens * thin) * step(0.02, fadeD);
+        bool flower = aOff.w > 0.93 && verge > 0.25 && dens > 0.5 && dist < uRadius * 0.8;
+        if (alive < 0.5 && !flower) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vUv = vec2(0.0); vFlower = 0.0; return; }
+        float rnd = fract(aOff.z * 37.0 + aOff.w * 11.0);
+        float hh = (0.12 + 0.14 * rnd) * (1.0 + 1.5 * verge * (0.4 + 0.6 * fract(aOff.w * 53.0))) * (0.55 + 0.45 * dens);
+        float ww = (0.34 + 0.22 * rnd) * (1.0 + 0.5 * smoothstep(uRadius * 0.3, uRadius, dist));
+        if (flower) { hh = 0.34 + 0.22 * rnd; ww = 0.34 + 0.12 * rnd; }
+        hh *= fadeD; ww *= mix(0.6, 1.0, fadeD);
         float yaw = aOff.w * 6.2832 + aOff.z * 3.0;
         float cs = cos(yaw), sn = sin(yaw);
         vec3 lp = position;
-        vec2 xz = vec2(lp.x * cs - lp.z * sn, lp.x * sn + lp.z * cs) * (0.7 + 0.5 * aOff.w);
+        vec2 xz = vec2(lp.x * cs - lp.z * sn, lp.x * sn + lp.z * cs) * ww;
         float t = lp.y;
         float bend = sin(uTime * 1.9 + wxz.x * 0.8 + wxz.y * 0.55) * 0.55 + sin(uTime * 2.7 + wxz.y * 1.4) * 0.3
                    + 0.5 * sin(uTime * 0.6 + wxz.x * 0.11);
-        xz += vec2(bend * 0.07, bend * 0.045) * t * t * (hh * 4.0);
+        xz += vec2(bend * 0.06, bend * 0.04) * t * t * hh * 2.5;
         vec3 wp = vec3(wxz.x + xz.x, hgt(wxz) - 0.02 + t * hh, wxz.y + xz.y);
-        // colour: ortho tint, graded greener; darker at the root, lighter at the tip
+        // colour: ortho tint graded greener, blended toward the plain terrain colour with distance
         vec3 o = pow(m.rgb, vec3(2.2));
         float lum = dot(o, vec3(0.2126, 0.7152, 0.0722));
-        o = mix(vec3(lum), o, 1.1) * vec3(0.98, 1.16, 0.74) * 1.3;
+        o = mix(vec3(lum), o, 1.1) * vec3(0.98, 1.12, 0.78) * 1.25;
         o = max(o, vec3(0.03, 0.06, 0.012));
-        float ao = mix(0.62, 1.15, smoothstep(0.0, 0.9, t));
-        float v = 0.8 + 0.4 * fract(aOff.z * 17.0);
-        vCol = o * ao * v * 1.15;
-        vT = t;
+        vCol = o * (0.85 + 0.3 * rnd);
+        vFlower = flower ? 1.0 : 0.0;
+        vUv = vec2((flower ? 0.5 : 0.25) + 0.25 * (0.004 + uv.x * 0.992), 0.5 * (0.004 + uv.y * 0.992));
         vec4 mvPosition = viewMatrix * vec4(wp, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */`
-      varying vec3 vCol; varying float vT;
+      uniform sampler2D uTex;
+      varying vec3 vCol; varying vec2 vUv; varying float vFlower;
       #include <fog_pars_fragment>
       void main(){
-        gl_FragColor = vec4(vCol, 1.0);
+        vec4 tx = texture2D(uTex, vUv);
+        vec2 uvp = vUv * vec2(2048.0, 1024.0);
+        float lod = 0.5 * log2(max(max(dot(dFdx(uvp), dFdx(uvp)), dot(dFdy(uvp), dFdy(uvp))), 1e-4));
+        if (tx.a < clamp(0.5 - 0.07 * max(lod, 0.0), 0.15, 0.5)) discard;
+        float lum = dot(tx.rgb, vec3(0.3, 0.59, 0.11));
+        vec3 c = vFlower > 0.5 ? tx.rgb * 1.7 : vCol * vec3(0.8, 1.0, 0.62) * (0.35 + lum * 5.0);
+        gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>

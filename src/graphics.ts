@@ -16,12 +16,12 @@ export function createGfx(scene: THREE.Scene, renderer: THREE.WebGLRenderer, cam
   if (grass) scene.add(grass);
   const post = createPostFx(renderer, scene, camera, q);
   // anything in the scene exposing userData.gfxUpdate(camPos) gets called each frame (trees: distance culling / LOD, grass: recentring)
-  const updaters: ((c: THREE.Vector3) => void)[] = [];
+  const updaters: ((c: THREE.Vector3, cam: THREE.PerspectiveCamera) => void)[] = [];
   scene.traverse((o) => { if (typeof o.userData.gfxUpdate === 'function') updaters.push(o.userData.gfxUpdate); });
   return {
     update(dt, c) {
       wind.value += dt;
-      for (const u of updaters) u(c);
+      for (const u of updaters) u(c, camera);
     },
     render: () => post.render(),
   };

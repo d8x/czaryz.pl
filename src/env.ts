@@ -6,7 +6,7 @@ import { wind } from './gfx';
 
 // HDRI sky (Poly Haven kloofendal_48d_partly_cloudy_puresky, CC0), pre-rotated so its sun sits at azimuth 113 deg; see scripts/process-hdri.py.
 const HDRI_BASE = `${import.meta.env.BASE_URL}hdri/`;
-const BG_INTENSITY = 1.8, ENV_INTENSITY = 0.55, HEMI_WITH_ENV = 0.75;
+const BG_INTENSITY = 1.8, ENV_INTENSITY = 0.45, HEMI_WITH_ENV = 0.75;
 const HDRI_HAZE = new THREE.Color(0.43, 0.46, 0.54);   // linear: horizon band of the decoded sky image, slightly lightened (distance haze)
 
 export interface Env { sun: THREE.DirectionalLight; update(center: THREE.Vector3): void; ready: Promise<void> }
@@ -32,10 +32,10 @@ export function buildEnv(scene: THREE.Scene, minY: number, q: Quality, renderer?
   scene.add(sky);
 
   // sky light matches the sky (cool blue), ground bounce is warm grass/soil
-  const hemi = new THREE.HemisphereLight(0xcadcf0, 0x80804f, 1.9);
+  const hemi = new THREE.HemisphereLight(0xd6e0ea, 0x8c8a5c, 1.9);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xffe4c0, 3.3);
+  const sun = new THREE.DirectionalLight(0xffe0b0, 3.4);
   sun.castShadow = q.shadows;
   const R = q.shadowRange, SZ = q.shadowMapSize;
   sun.shadow.mapSize.set(SZ, SZ);

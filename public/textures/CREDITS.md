@@ -27,8 +27,9 @@ normal XY + roughness packed in one JPG, 1k set for medium/high, 512 albedo-only
 | ground: worn asphalt | Asphalt031 | https://ambientcg.com/a/Asphalt031 | CC0 1.0 |
 | bark: deciduous | Bark001 | https://ambientcg.com/a/Bark001 | CC0 1.0 |
 | bark: conifer | Bark014 | https://ambientcg.com/a/Bark014 | CC0 1.0 |
-| leaves.webp (clump assembled from cut-outs) | LeafSet024, LeafSet014 | https://ambientcg.com/a/LeafSet024, https://ambientcg.com/a/LeafSet014 | CC0 1.0 |
-| needles.webp (clump assembled from cut-outs) | Foliage006 | https://ambientcg.com/a/Foliage006 | CC0 1.0 |
+| foliage.webp: broadleaf / small-leaf twig cards | LeafSet024, LeafSet014 | https://ambientcg.com/a/LeafSet024, https://ambientcg.com/a/LeafSet014 | CC0 1.0 |
+| foliage.webp: grass clump card | Foliage006 | https://ambientcg.com/a/Foliage006 | CC0 1.0 |
+| foliage.webp: spruce, pine, thuja, wildflower cards | drawn procedurally by scripts/process-foliage.py | | CC0 1.0 |
 
 Direct download links used: `https://ambientcg.com/get?file=<AssetId>_1K-JPG.zip` for ambientCG;
 `https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/<id>/<id>_{diff,nor_gl,rough}_1k.jpg` for Poly Haven.

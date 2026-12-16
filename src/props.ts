@@ -3,6 +3,9 @@
 import * as THREE from 'three';
 import type { Props } from './assets';
 import type { Quality } from './quality';
+import { getMaterials } from './materials';
+import { makeFoliageMaterial, makeFoliageDepthMaterial } from './foliage';
+import { genHedgeKind } from './treegen';
 
 interface Height { at(x: number, z: number): number }
 
@@ -303,15 +306,19 @@ export function buildProps(p: Props, hm: Height, q: Quality): THREE.Group {
     const box = new THREE.BoxGeometry(2, 1, 2, 3, 3, 3); box.translate(0, 0.5, 0);
     { const pa = box.getAttribute('position'); for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i); // round the top edge a little
         pa.setXYZ(i, x * (1 - 0.18 * y * y), y, z * (1 - 0.18 * y * y)); } }
-    const geos: Record<string, THREE.BufferGeometry> = {
+    const fol = q.treeDetail === 'high' ? getMaterials()?.foliage ?? null : null;
+    const geos: Record<string, THREE.BufferGeometry> = fol ? { thuja: genHedgeKind('thuja'), hedge: genHedgeKind('hedge'), shrub: genHedgeKind('shrub') } : {
       thuja: finish(bump(cone, 0.22, 5), 0.5), hedge: finish(bump(box, 0.2, 3), 0.55),
       shrub: finish(bump(new THREE.IcosahedronGeometry(1, 1).translate(0, 0.5, 0), 0.35, 3), 0.6),
     };
+    const folOpts = fol ? { tex: fol, cardFix: 1, translucency: 0.8 } : null;
+    const folMat = folOpts ? makeFoliageMaterial(folOpts) : null, folDepth = folOpts ? makeFoliageDepthMaterial(folOpts) : null;
     const kinds = ['thuja', 'hedge', 'shrub'] as const;
     const M = new THREE.Matrix4(), Qn = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
     for (const kind of kinds) {
       const list = items.filter((it) => it.kind === kind); if (!list.length) continue;
-      const mesh = new THREE.InstancedMesh(geos[kind], mat(q, { color: 0xffffff, roughness: 1, vertexColors: true }), list.length);
+      const mesh = new THREE.InstancedMesh(geos[kind], folMat ?? mat(q, { color: 0xffffff, roughness: 1, vertexColors: true }), list.length);
+      if (folDepth) mesh.customDepthMaterial = folDepth;
       list.forEach((it, n) => {
         const r = ((Math.imul(it.k, 2654435761) >>> 0) % 1000) / 1000, r2 = ((Math.imul(it.k + 7, 2246822519) >>> 0) % 1000) / 1000;
         const h = Number.isFinite(it.sy) ? Math.min(it.sy * (kind === 'hedge' ? 0.94 + 0.12 * r : 0.8 + 0.4 * r), 8) : 1;
@@ -320,7 +327,7 @@ export function buildProps(p: Props, hm: Height, q: Quality): THREE.Group {
         const w = kind === 'thuja' ? it.sx * (0.8 + 0.4 * r2) : it.sx * (0.92 + 0.16 * r2);
         S.set(w, h, w * (kind === 'hedge' ? 0.9 : 1));
         M.compose(P, Qn, S); mesh.setMatrixAt(n, M);
-        const c = spec[kind].col; const v = 0.75 + 0.6 * r2; C.setRGB(c[0] * v * (1.15 - 0.3 * r), c[1] * v * (0.9 + 0.2 * r), c[2] * v);
+        const c = spec[kind].col; const v = 0.75 + 0.6 * r2; if (fol) { const k2 = 0.85 + 0.3 * r2; C.setRGB(k2 * (0.92 + 0.16 * r), k2, k2 * (0.9 + 0.2 * r)); } else C.setRGB(c[0] * v * (1.15 - 0.3 * r), c[1] * v * (0.9 + 0.2 * r), c[2] * v);
         mesh.setColorAt(n, C);
       });
       mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
