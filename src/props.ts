@@ -276,20 +276,56 @@ export function buildProps(p: Props, hm: Height, q: Quality): THREE.Group {
         }
       }
     }
-    const geo = new THREE.IcosahedronGeometry(1, 1); geo.translate(0, 0.5, 0);
-    const mesh = new THREE.InstancedMesh(geo, mat(q, { color: 0xffffff, roughness: 1 }), items.length);
-    const M = new THREE.Matrix4(), Qn = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color();
-    items.forEach((it, n) => {
-      const r = ((Math.imul(it.k, 2654435761) >>> 0) % 1000) / 1000;
-      const h = it.sy * (0.88 + 0.2 * r);
-      Qn.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r * 6.28);
-      P.set(it.x, hm.at(it.x, it.z) - 0.05, it.z);
-      S.set(it.sx, Number.isFinite(h) ? Math.min(h, 8) : 1, it.sx * (it.kind === 'hedge' ? 0.9 : 1));
-      M.compose(P, Qn, S); mesh.setMatrixAt(n, M);
-      const c = spec[it.kind].col; const v = 0.8 + 0.5 * r; C.setRGB(c[0] * v, c[1] * v, c[2] * v); mesh.setColorAt(n, C);
-    });
-    mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.castShadow = shadow; mesh.frustumCulled = false; group.add(mesh);
+    // shared foliage look: vertex-noise colour (dark core low, lighter bumpy tips) x per-instance colour
+    const hash3 = (x: number, y: number, z: number) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
+    const finish = (g: THREE.BufferGeometry, noiseAmp: number) => {
+      g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv');
+      const pa = g.getAttribute('position'); const col = new Float32Array(pa.count * 3);
+      for (let i = 0; i < pa.count; i++) {
+        const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i);
+        const n = hash3(Math.round(x * 6), Math.round(y * 6), Math.round(z * 6));
+        const l = (0.55 + 0.6 * Math.min(1, Math.max(0, y))) * (0.85 + noiseAmp * n);
+        col[i * 3] = l * (1 + 0.15 * n); col[i * 3 + 1] = l; col[i * 3 + 2] = l * 0.9;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
+    };
+    const bump = (g: THREE.BufferGeometry, amp: number, f: number) => { // displace along direction from the axis, hashed per rounded position so seams stay closed
+      const pa = g.getAttribute('position');
+      for (let i = 0; i < pa.count; i++) {
+        const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i); const r = 1 + amp * (hash3(Math.round(x * f), Math.round(y * f), Math.round(z * f)) - 0.5);
+        pa.setXYZ(i, x * r, y + amp * 0.3 * (hash3(Math.round(z * f), Math.round(x * f), Math.round(y * f)) - 0.5), z * r);
+      }
+      return g;
+    };
+    // thuja: slim irregular cone (8 sides, 4 rings, ~56 tris); hedge: bumpy boxy volume; shrub: lumpy blob
+    const cone = new THREE.CylinderGeometry(0.06, 1, 1, 8, 4, true); cone.translate(0, 0.5, 0);
+    { const pa = cone.getAttribute('position'); for (let i = 0; i < pa.count; i++) { const y = pa.getY(i); const k = 1 - 0.4 * Math.pow(y, 1.6); pa.setXYZ(i, pa.getX(i) * k * (0.85 + 0.3 * hash3(Math.round(y * 4), Math.round(pa.getX(i) * 5), Math.round(pa.getZ(i) * 5))), y, pa.getZ(i) * k); } }
+    const box = new THREE.BoxGeometry(2, 1, 2, 3, 3, 3); box.translate(0, 0.5, 0);
+    { const pa = box.getAttribute('position'); for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i); // round the top edge a little
+        pa.setXYZ(i, x * (1 - 0.18 * y * y), y, z * (1 - 0.18 * y * y)); } }
+    const geos: Record<string, THREE.BufferGeometry> = {
+      thuja: finish(bump(cone, 0.22, 5), 0.5), hedge: finish(bump(box, 0.2, 3), 0.55),
+      shrub: finish(bump(new THREE.IcosahedronGeometry(1, 1).translate(0, 0.5, 0), 0.35, 3), 0.6),
+    };
+    const kinds = ['thuja', 'hedge', 'shrub'] as const;
+    const M = new THREE.Matrix4(), Qn = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
+    for (const kind of kinds) {
+      const list = items.filter((it) => it.kind === kind); if (!list.length) continue;
+      const mesh = new THREE.InstancedMesh(geos[kind], mat(q, { color: 0xffffff, roughness: 1, vertexColors: true }), list.length);
+      list.forEach((it, n) => {
+        const r = ((Math.imul(it.k, 2654435761) >>> 0) % 1000) / 1000, r2 = ((Math.imul(it.k + 7, 2246822519) >>> 0) % 1000) / 1000;
+        const h = Number.isFinite(it.sy) ? Math.min(it.sy * (kind === 'hedge' ? 0.94 + 0.12 * r : 0.8 + 0.4 * r), 8) : 1;
+        Qn.setFromAxisAngle(UP, kind === 'hedge' ? (r < 0.5 ? 0 : Math.PI) : r * 6.28); // hedges stay axis-aligned along the run
+        P.set(it.x, hm.at(it.x, it.z) - 0.05, it.z);
+        const w = kind === 'thuja' ? it.sx * (0.8 + 0.4 * r2) : it.sx * (0.92 + 0.16 * r2);
+        S.set(w, h, w * (kind === 'hedge' ? 0.9 : 1));
+        M.compose(P, Qn, S); mesh.setMatrixAt(n, M);
+        const c = spec[kind].col; const v = 0.75 + 0.6 * r2; C.setRGB(c[0] * v * (1.15 - 0.3 * r), c[1] * v * (0.9 + 0.2 * r), c[2] * v);
+        mesh.setColorAt(n, C);
+      });
+      mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.castShadow = shadow; mesh.frustumCulled = false; group.add(mesh);
+    }
   }
   return group;
 }

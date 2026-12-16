@@ -87,6 +87,12 @@ const DETAIL_MAIN = /* glsl */`
   float meadow = (1.0 - green) * (1.0 - smoothstep(0.30, 0.55, lum)) * smoothstep(0.02, 0.07, lum);
   b = mix(b, b * vec3(0.90, 1.10, 0.76), meadow * 0.45);
   b = mix(b, b * vec3(1.06, 1.0, 0.9), (1.0 - green) * 0.15);   // soil / paths slightly warmer
+  { // pale gravel / verge pixels of the ortho (near-white) -> narrow grey-brown shoulder look, irregular via noise
+    float mx0 = max(b.r, max(b.g, b.b)), mn0 = min(b.r, min(b.g, b.b)); float sat0 = (mx0 - mn0) / (mx0 + 1e-3);
+    float gm = smoothstep(0.38, 0.6, lum) * (1.0 - green) * (1.0 - smoothstep(0.10, 0.2, sat0));
+    gm *= 0.75 + 0.25 * tn(vWP.xz * 1.3);
+    b = mix(b, vec3(lum) * vec3(1.0, 0.92, 0.8) * 0.6, gm * 0.8);
+  }
   diffuseColor.rgb = b;
   #ifdef USE_TEX
   {

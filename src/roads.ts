@@ -139,10 +139,11 @@ float cracks(vec2 p){
           vec3 a1 = texture(tGndA, vec3(tp / tl, float(sl))).rgb;
           vec3 a2 = texture(tGndA, vec3(tp * 0.31 / tl + 0.43, float(sl))).rgb;   // second, larger scale against visible tiling
           diffuseColor.rgb = sl == 3 ? sqrt(a1 * a2) * 0.92 : sqrt(a1 * a2);
+          if (sl == 2) { float lm = dot(diffuseColor.rgb, vec3(0.33)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lm) * vec3(1.05, 0.97, 0.86), 0.55) * 0.58; } // grey-brown gravel, not near-white
         }
         #endif
         float edge = smoothstep(0.65, 0.97, c);
-        diffuseColor.a *= 1.0 - smoothstep(0.86, 1.0, c);        // blend into the ortho
+        diffuseColor.a *= 1.0 - smoothstep(0.80 + 0.12 * rn(vRW.xz * 1.7), 1.0, c);        // irregular blend into the ortho/grass
         vec2 wp = vRW.xz;
         float dd = length(vRW - cameraPosition);
         float near = 1.0 - smoothstep(15.0, 70.0, dd);
