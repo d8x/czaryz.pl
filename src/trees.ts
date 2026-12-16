@@ -53,9 +53,15 @@ function lowDeciduous() {
 function lowConifer() {
   const trunk = strip(new THREE.CylinderGeometry(0.05, 0.08, 0.3, 5, 1, true));
   trunk.translate(0, 0.15, 0);
-  const cone = strip(new THREE.ConeGeometry(1, 0.85, 7, 1, false));
-  cone.translate(0, 0.575, 0);
-  return mergeParts([toPart(paintFlat(trunk, 0.1, 0.06, 0.03)), toPart(paintFlat(cone, 0.04, 0.16, 0.07))]);
+  const parts = [toPart(paintFlat(trunk, 0.1, 0.06, 0.03))];
+  // three stacked, overlapping tiers (open cones, 6 sides) in a lighter natural green
+  const tiers: [number, number, number, number, number, number][] = [[1.0, 0.42, 0.2, 0.08, 0.2, 0.09], [0.78, 0.4, 0.45, 0.09, 0.23, 0.095], [0.52, 0.38, 0.68, 0.1, 0.26, 0.1]];
+  for (const [r, h, y, cr, cg, cb] of tiers) {
+    const cone = strip(new THREE.ConeGeometry(r, h, 6, 1, true));
+    cone.translate(0, y + h / 2, 0);
+    parts.push(toPart(paintFlat(cone, cr, cg, cb)));
+  }
+  return mergeParts(parts);
 }
 
 /** Number of floats per record in trees.bin (meta.trees.stride, default 5). */

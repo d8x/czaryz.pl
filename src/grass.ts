@@ -140,6 +140,9 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
         float h01 = texelFetch(uHeight, c + ivec2(0,1), 0).r, h11 = texelFetch(uHeight, c + ivec2(1,1), 0).r;
         return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
       }
+      float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h2(i), h2(i + vec2(1,0)), f.x), mix(h2(i + vec2(0,1)), h2(i + vec2(1,1)), f.x), f.y); }
       void main(){
         vec2 org = uCenter - 0.5 * uSize;
         vec2 wxz = org + mod(aOff.xy - org, uSize);
@@ -151,12 +154,15 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
         float fadeD = 1.0 - smoothstep(uRadius * 0.7, uRadius, dist);
         float thin = mix(1.0, 0.45, smoothstep(uRadius * 0.25, uRadius * 0.9, dist));    // sparser (but bigger clumps) further out
         float alive = step(aOff.z * 0.92 + 0.04, dens * thin) * step(0.02, fadeD);
-        bool flower = aOff.w > 0.93 && verge > 0.25 && dens > 0.5 && dist < uRadius * 0.8;
+        // wildflowers: irregular patches from value noise (a few metres across), thinning out at the patch edge
+        float pch = vn(wxz * 0.17) * 0.6 + vn(wxz * 0.55 + 9.0) * 0.4;
+        float pe = smoothstep(0.44, 0.62, pch);
+        bool flower = aOff.w > mix(1.0, 0.8, pe) && verge > 0.2 && dens > 0.5 && dist < uRadius * 0.75;
         if (alive < 0.5 && !flower) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec3(0.0); vUv = vec2(0.0); vFlower = 0.0; return; }
         float rnd = fract(aOff.z * 37.0 + aOff.w * 11.0);
         float hh = (0.12 + 0.14 * rnd) * (1.0 + 1.5 * verge * (0.4 + 0.6 * fract(aOff.w * 53.0))) * (0.55 + 0.45 * dens);
         float ww = (0.34 + 0.22 * rnd) * (1.0 + 0.5 * smoothstep(uRadius * 0.3, uRadius, dist));
-        if (flower) { hh = 0.34 + 0.22 * rnd; ww = 0.34 + 0.12 * rnd; }
+        if (flower) { hh = 0.2 + 0.2 * rnd; ww = 0.2 + 0.08 * rnd; }
         hh *= fadeD; ww *= mix(0.6, 1.0, fadeD);
         float yaw = aOff.w * 6.2832 + aOff.z * 3.0;
         float cs = cos(yaw), sn = sin(yaw);
@@ -174,7 +180,11 @@ export function buildGrass(a: Assets, q: Quality, stride: number): THREE.Mesh | 
         o = max(o, vec3(0.03, 0.06, 0.012));
         vCol = o * (0.85 + 0.3 * rnd);
         vFlower = flower ? 1.0 : 0.0;
-        vUv = vec2((flower ? 0.5 : 0.25) + 0.25 * (0.004 + uv.x * 0.992), 0.5 * (0.004 + uv.y * 0.992));
+        // flower tufts: patch-dominant colour window (daisy / buttercup / clover), 30% random, mirrored at random
+        float win = floor(mix(vn(wxz * 0.11 + 31.0) * 2.999, fract(aOff.z * 91.0) * 2.999, step(0.7, fract(aOff.w * 17.0))));
+        float fu = fract(aOff.z * 53.0) < 0.5 ? uv.x : 1.0 - uv.x;
+        vUv = flower ? vec2(0.5 + 0.25 * (win + 0.03 + fu * 0.94) / 3.0, 0.5 * (0.004 + uv.y * 0.992))
+                     : vec2(0.25 + 0.25 * (0.004 + uv.x * 0.992), 0.5 * (0.004 + uv.y * 0.992));
         vec4 mvPosition = viewMatrix * vec4(wp, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>

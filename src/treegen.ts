@@ -18,7 +18,7 @@ export const SPECS: Record<string, DecSpec> = {
   birch: { seed: 2, cells: [1, 1, 0], y0: 0.3, y1: 0.99, rad: 0.78, main: 6, fill: 85, cardW: 1.3, cardH: 1.7, base: [1.09, 1.29, 0.70], tip: [1.09, 1.26, 0.48], bark: [2.7, 2.6, 2.4], trunkR: 0.032, droop: 0.3, leader: 0.9, lump: 0.1, barkLayer: 0, branchLen: 0.8 },
   oak:   { seed: 3, cells: [0, 0, 1], y0: 0.26, y1: 0.97, rad: 1.0, main: 7, fill: 110, cardW: 1.6, cardH: 1.6, base: [0.64, 0.81, 0.48], tip: [0.77, 0.87, 0.36], bark: [0.8, 0.76, 0.72], trunkR: 0.065, droop: 0.05, leader: 0, lump: 0.28, barkLayer: 0, branchLen: 0.9 },
   fruit: { seed: 4, cells: [1, 7, 0], y0: 0.2, y1: 0.96, rad: 0.95, main: 6, fill: 70, cardW: 1.3, cardH: 1.4, base: [1.15, 1.37, 0.78], tip: [1.09, 1.29, 0.59], bark: [0.9, 0.82, 0.78], trunkR: 0.045, droop: 0.2, leader: 0, lump: 0.2, barkLayer: 0, branchLen: 0.8 },
-  pine:  { seed: 5, cells: [3, 3, 3], y0: 0.5, y1: 0.99, rad: 0.95, main: 6, fill: 36, cardW: 2.6, cardH: 2.6, base: [0.70, 0.90, 0.59], tip: [0.87, 1.01, 0.53], bark: [1.5, 0.9, 0.7], trunkR: 0.034, droop: 0.1, leader: 0.9, lump: 0.18, barkLayer: 1, branchLen: 0.85 },
+  pine:  { seed: 5, cells: [3, 3, 3], y0: 0.5, y1: 0.99, rad: 0.95, main: 6, fill: 64, cardW: 2.8, cardH: 2.8, base: [0.78, 0.94, 0.64], tip: [0.88, 1.0, 0.58], bark: [1.5, 0.9, 0.7], trunkR: 0.034, droop: 0.1, leader: 0.9, lump: 0.18, barkLayer: 1, branchLen: 0.85 },
 };
 
 interface Card { p: THREE.Vector3; d: THREE.Vector3; size: number; cell: number; c: RGB; n: THREE.Vector3; roll: number }
@@ -43,8 +43,8 @@ export function genBroadleaf(spec: DecSpec, variant: number, lod: 0 | 1 | 2, den
   const pushCard = (p: THREE.Vector3, dm: THREE.Vector3) => {
     const r = rho(p), n = crownN(p);
     const ao = (0.4 + 0.6 * smooth(0.1, 0.95, r)) * (0.74 + 0.26 * Math.min(Math.max((p.y - y0) / (y1 - y0), 0), 1));
-    const tp = Math.min(Math.max(n.y * 0.9 + (rnd() - 0.5) * 0.6, 0), 1);
-    const c: RGB = [0, 1, 2].map((i) => (spec.base[i] + (spec.tip[i] - spec.base[i]) * tp) * ao * (0.85 + rnd() * 0.3)) as RGB;
+    const tp = Math.min(Math.max(n.y * 0.9 + (rnd() - 0.5) * 0.3, 0), 1);
+    const c: RGB = [0, 1, 2].map((i) => (spec.base[i] + (spec.tip[i] - spec.base[i]) * tp) * ao * (0.94 + rnd() * 0.12)) as RGB;
     cards.push({ p, d: dm, size: 0.8 + rnd() * 0.5, cell: spec.cells[Math.floor(rnd() * spec.cells.length)], c, n, roll: rnd() * 6.28 });
   };
 
@@ -109,7 +109,7 @@ export function genSpruce(variant: number, lod: 0 | 1 | 2): THREE.BufferGeometry
   const B = new FolBuilder();
   const bark: RGB = [0.8, 0.7, 0.65];
   B.limb([new V3(0, -0.03, 0), new V3(0.004, 0.2, 0), new V3(0, 0.6, 0.004), new V3(0, 0.93, 0)], 0.05, 0.006, bark, lod === 0 ? 7 : 5, 1, 1.5);
-  const whorls = [14, 9, 6][lod], per = [7, 5, 4][lod];
+  const whorls = [19, 12, 8][lod], per = [9, 6, 5][lod];
   const y0 = 0.1, sz = [1, 1.35, 1.8][lod];
   for (let t = 0; t < whorls; t++) {
     const f = t / (whorls - 1), y = y0 + f * 0.86;
@@ -119,12 +119,12 @@ export function genSpruce(variant: number, lod: 0 | 1 | 2): THREE.BufferGeometry
       const a = rot + (b + rnd() * 0.5) / per * 6.283, ca = Math.cos(a), sa = Math.sin(a);
       const droop = len * 0.22 * 0.4 * (1 - f * 0.4);
       const root = new V3(ca * 0.02, y, sa * 0.02), tip = new V3(ca * len, y - droop, sa * len);
-      const ao = (0.45 + 0.55 * Math.min(1, 0.3 + f * 0.9)) * (0.85 + rnd() * 0.3);
-      const c: RGB = [0.62 * ao, 0.9 * ao, 0.72 * ao];
+      const ao = (0.62 + 0.38 * Math.min(1, 0.3 + f * 0.9)) * (0.9 + rnd() * 0.2);
+      const c: RGB = [0.92 * ao, 1.1 * ao, 0.86 * ao];
       const n = new V3(ca * 0.55, 0.8, sa * 0.55).normalize();
       for (let k = 0; k < (lod === 2 ? 1 : 2); k++) {
         const roll = k === 0 ? 0 : 0.7 * (b % 2 ? 1 : -1);
-        const w = len * 0.55 * sz * (k ? 0.85 : 1);
+        const w = len * 0.68 * sz * (k ? 0.85 : 1);
         const perp = new V3(-sa, 0, ca);
         const lift = new V3(0, Math.sin(roll) * w * 0.12, 0);
         const side = perp.clone().multiplyScalar(w * Math.cos(roll));

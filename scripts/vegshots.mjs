@@ -1,12 +1,15 @@
-// node scripts/vegshots.mjs <high|medium|low> [views]  -> data/preview/t1_<view>_<level>.png   (URL env = dev server)
+// node scripts/vegshots.mjs <high|medium|low> [views]  -> data/preview/${process.env.PFX || 't2'}_<view>_<level>.png   (URL env = dev server)
 import { chromium } from 'playwright';
 const [level = 'high', only] = process.argv.slice(2);
 const url = process.env.URL || 'http://localhost:5191/';
 const views = {
   spawn: null,
   west: { x: 40, z: -15, yaw: 1.3, pitch: 0 },
-  tree_close: { x: 5, z: -31, yaw: 0, pitch: 0.2, file: 't1_tree_close' },
-  grass_close: { x: 55, z: -12, yaw: 1.3, pitch: -0.42, file: 't1_grass_close' },
+  tree_close: { x: 80, z: 7, yaw: -1.57, pitch: 0.22, file: 't2_tree_close' },
+  conifer: { x: 57, z: 2, yaw: -1.57, pitch: 0.4 },
+  pop_a: { x: 98, z: 3, yaw: 0, pitch: 0.12 },
+  pop_b: { x: 98, z: 15, yaw: 0, pitch: 0.12 },
+  grass_close: { x: 55, z: -12, yaw: 1.3, pitch: -0.42, file: 't2_grass_close' },
 };
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'] });
 const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
@@ -20,7 +23,7 @@ for (const [name, v] of Object.entries(views)) {
   if (v) await p.evaluate((v) => window.__g.player.place(v.x, v.z, v.yaw, v.pitch), v);
   await p.waitForTimeout(Number(process.env.WAIT || 4000));
   const stats = await p.evaluate(() => document.getElementById('stats')?.textContent.replace(/\n/g, ' | '));
-  await p.screenshot({ path: `data/preview/${v?.file ?? `t1_${name}_${level}`}.png`, timeout: 180000 });
+  await p.screenshot({ path: `data/preview/${v?.file ?? `${process.env.PFX || 't2'}_${name}_${level}`}.png`, timeout: 180000 });
   console.log(level, name, '|', stats);
 }
 console.log('console problems:', errs.length ? errs.join('\n') : 'none');

@@ -56,39 +56,29 @@ def paste_clip(canvas, im, x, y):
 
 
 def twig_card(leaves, n_leaves, leaf_len, tint, curve, fill_scale=1.0, seed=0):
-    """A leafy branch: main stem plus fanned side twigs, leaves alternating along each; fills most of the card."""
+    """A leafy clump: a few hidden twigs and many small leaves scattered through a rounded blob (darker inside, lighter at the rim),
+    each leaf pointing roughly away from the base of the card, so a card reads as a leaf mass rather than a single branch."""
     r = np.random.default_rng(seed)
     cv = Image.new("RGBA", (C, C), (0, 0, 0, 0))
     d = ImageDraw.Draw(cv)
-    twigs = [(C * 0.5, C * 0.985, 0.0, C * 0.9, curve * 0.25, 1.0)]
-    for k in range(6):
-        t = 0.1 + 0.09 * k + r.uniform(0, 0.04)
-        sd = 1 if k % 2 == 0 else -1
-        a = sd * r.uniform(28, 58) / 57.3
-        twigs.append((C * 0.5 + curve * C * 0.05 * t, C * (0.985 - 0.9 * t), a, C * 0.62 * (1 - 0.55 * t), -sd * 0.18, 0.75))
-    total = sum(w[3] * w[5] for w in twigs)
-    # draw all twigs first, leaves on top (far twigs first)
-    paths = []
-    for (x0, y0, a, L, bend, wt) in twigs:
-        pts = []
-        for t in np.linspace(0, 1, 18):
-            ang = a + bend * t
-            pts.append((x0 + math.sin(ang) * L * t, y0 - math.cos(ang) * L * t))
-        d.line(pts, fill=(70, 52, 34, 255), width=4)
-        paths.append((pts, a + bend * 0.5, L, wt))
-    for pts, a, L, wt in sorted(paths, key=lambda q: q[0][-1][1]):
-        n = max(3, int(n_leaves * L * wt / total))
-        for k in range(n):
-            t = (k + r.uniform(0, 1)) / n
-            i = min(int(t * 17), 16)
-            bx, by = pts[i]
-            side = 1 if k % 2 == 0 else -1
-            ang = math.degrees(a) + side * r.uniform(32, 78)
-            ln = leaf_len * (1.1 - 0.45 * t) * r.uniform(0.8, 1.2) * fill_scale
-            lf = grade(leaves[int(r.integers(len(leaves)))], r.uniform(0.85, 1.3), 0.2, tint)
-            place_rotated(cv, lf, (bx, by), ang, ln)
-        lf = grade(leaves[int(r.integers(len(leaves)))], 1.1, 0.2, tint)
-        place_rotated(cv, lf, pts[-1], math.degrees(a), leaf_len * 0.7)
+    bx, by = C * (0.5 + 0.04 * curve), C * 0.985
+    cx, cy, rx, ry = C * 0.5 + curve * C * 0.03, C * 0.5, C * 0.45, C * 0.46
+    d.line([(bx, by), (cx, cy + ry * 0.2)], fill=(70, 52, 34, 255), width=3)
+    pts = []
+    while len(pts) < n_leaves:
+        x, y = r.uniform(-1, 1), r.uniform(-1, 1)
+        q = x * x + y * y
+        if q > 1:
+            continue
+        pts.append((cx + x * rx, cy + y * ry, math.sqrt(q)))
+    for i in range(14):                                  # twigs to a few random leaf sites
+        px, py, _ = pts[int(r.integers(len(pts)))]
+        d.line([(bx, by), ((bx + px) / 2 + r.uniform(-12, 12), (by + py) / 2), (px, py)], fill=(70, 52, 34, 255), width=2)
+    for px, py, e in sorted(pts, key=lambda p: p[2]):    # inside first, rim leaves on top
+        ang = math.degrees(math.atan2(px - bx, by - py)) + r.uniform(-75, 75)
+        ln = leaf_len * r.uniform(0.8, 1.25) * fill_scale
+        sh = r.uniform(0.82, 1.2) * (0.78 + 0.32 * e)
+        place_rotated(cv, grade(leaves[int(r.integers(len(leaves)))], sh, 0.2, tint), (px, py), ang, ln)
     return cv
 
 
@@ -99,7 +89,7 @@ def spruce_card():
     r = np.random.default_rng(5)
     x0, y0, y1 = C * S * 0.5, C * S * 0.99, C * S * 0.04
     d.line([(x0, y0), (x0 + 6, y1)], fill=(60, 42, 28, 255), width=int(3.2 * S))
-    n = 17
+    n = 24
     for k in range(n):
         t = k / (n - 1)
         for side in (-1, 1):
@@ -111,12 +101,12 @@ def spruce_card():
             for j in range(m):
                 u = (j + 0.5) / m
                 px, py = x0 + (ex - x0) * u, by + (ey - by) * u
-                for _ in range(3):
+                for _ in range(5):
                     a = math.atan2(ey - by, ex - x0) + side * r.uniform(-1.25, -0.3) * -1
-                    L = (13 + r.uniform(0, 6)) * S * (1 - u * 0.35) * (1 - t * 0.35)
-                    sh = r.uniform(0.55, 1.2)
+                    L = (14 + r.uniform(0, 7)) * S * (1 - u * 0.35) * (1 - t * 0.35)
+                    sh = r.uniform(0.8, 1.25)
                     d.line([(px, py), (px + math.cos(a) * L, py + math.sin(a) * L)],
-                           fill=(int(52 * sh), int(104 * sh + 18 * u), int(62 * sh), 255), width=int(1.9 * S))
+                           fill=(min(255, int(84 * sh)), min(255, int(134 * sh + 16 * u)), min(255, int(70 * sh)), 255), width=int(2.3 * S))
     return cv.resize((C, C), Image.LANCZOS)
 
 
@@ -134,12 +124,12 @@ def pine_card():
         base = (-1 if k % 2 else 1) * r.uniform(0.2, 1.0) + r.uniform(-0.3, 0.3)
         tip = (bx + math.sin(base) * C * S * 0.14, by - C * S * 0.07)
         d.line([(bx, by), tip], fill=(88, 56, 38, 255), width=int(2.5 * S))
-        for _ in range(46):
+        for _ in range(70):
             a = base + r.uniform(-0.75, 0.75)
             L = C * S * r.uniform(0.2, 0.34) * (1 - 0.2 * t)
-            sh = r.uniform(0.65, 1.15)
+            sh = r.uniform(0.85, 1.25)
             ex, ey = tip[0] + math.sin(a) * L, tip[1] - math.cos(a) * L * 0.85 + L * 0.2 * (abs(a - base))
-            d.line([tip, (ex, ey)], fill=(int(72 * sh), int(104 * sh), int(54 * sh), 255), width=int(1.7 * S))
+            d.line([tip, (ex, ey)], fill=(int(98 * sh), int(134 * sh), int(66 * sh), 255), width=int(1.9 * S))
     return cv.resize((C, C), Image.LANCZOS)
 
 
@@ -190,41 +180,42 @@ def grass_card(blades):
 
 
 def flower_card():
-    S = 3
+    """Three 1/3-width windows (the grass shader picks one per flower tuft): white daisies, yellow buttercups, violet/pink/blue clover.
+    Each window holds 3-4 small flowers (~2-3 cm heads at tuft scale) on stems of different heights."""
+    S = 4
+    W = C // 3
     cv = Image.new("RGBA", (C * S, C * S), (0, 0, 0, 0))
     d = ImageDraw.Draw(cv)
     r = np.random.default_rng(10)
-    cols = [((245, 245, 238), (240, 200, 40), "daisy"), ((250, 214, 40), None, "bloom"), ((176, 96, 200), None, "clover"),
-            ((240, 240, 235), (235, 190, 50), "daisy"), ((226, 80, 150), None, "clover"), ((250, 214, 40), None, "bloom")]
-    for k in range(7):
-        bx = C * S * (0.1 + 0.8 * (k + r.uniform(0, 0.5)) / 7)
-        by = C * S * 0.995
-        hgt = C * S * r.uniform(0.35, 0.8)
-        lean = r.normal(0, 0.12)
-        ex, ey = bx + hgt * lean, by - hgt
-        d.line([(bx, by), (bx + hgt * lean * 0.3, by - hgt * 0.5), (ex, ey)], fill=(54, 100, 36, 255), width=int(3.4 * S), joint="curve")
-        for _ in range(2):   # leaves
-            u = r.uniform(0.15, 0.5)
-            px, py = bx + (ex - bx) * u, by - hgt * u
-            sd = r.choice([-1, 1])
-            d.polygon([(px, py), (px + sd * 38 * S, py - 20 * S), (px + sd * 8 * S, py - 4 * S)], fill=(60, 112, 40, 255))
-        pc, ctr, kind = cols[k % len(cols)]
-        R = r.uniform(20, 30) * S
-        if kind == "daisy":
-            for i in range(13):
-                a = i / 13 * math.tau
-                d.ellipse([ex + math.cos(a) * R * 0.8 - R * 0.34, ey + math.sin(a) * R * 0.8 - R * 0.34,
-                           ex + math.cos(a) * R * 0.8 + R * 0.34, ey + math.sin(a) * R * 0.8 + R * 0.34], fill=pc + (255,))
-            d.ellipse([ex - R * 0.4, ey - R * 0.4, ex + R * 0.4, ey + R * 0.4], fill=ctr + (255,))
-        elif kind == "bloom":
-            for i in range(9):
-                a = i / 9 * math.tau
-                d.ellipse([ex + math.cos(a) * R * 0.55 - R * 0.42, ey + math.sin(a) * R * 0.55 - R * 0.42,
-                           ex + math.cos(a) * R * 0.55 + R * 0.42, ey + math.sin(a) * R * 0.55 + R * 0.42], fill=pc + (255,))
-        else:
-            for i in range(16):
-                a = r.uniform(0, math.tau); q = r.uniform(0, R * 0.8)
-                d.ellipse([ex + math.cos(a) * q - R * 0.28, ey + math.sin(a) * q - R * 0.28 * 1.4, ex + math.cos(a) * q + R * 0.28, ey + math.sin(a) * q + R * 0.28 * 1.4], fill=pc + (255,))
+    clov = [(176, 96, 200), (226, 80, 150), (120, 140, 235), (200, 120, 215)]
+    for win in range(3):
+        n = 4 if win else 3
+        for k in range(n):
+            bx = (win * W + W * (0.14 + 0.72 * (k + r.uniform(0.1, 0.9)) / n)) * S
+            by = C * S * 0.995
+            hgt = C * S * r.uniform(0.3, 0.85)
+            lean = r.normal(0, 0.1)
+            ex, ey = bx + hgt * lean, by - hgt
+            d.line([(bx, by), (bx + hgt * lean * 0.3, by - hgt * 0.5), (ex, ey)], fill=(58, 104, 40, 255), width=int(1.8 * S), joint="curve")
+            u = r.uniform(0.15, 0.45); px, py = bx + (ex - bx) * u, by - hgt * u; sd = r.choice([-1, 1])
+            d.polygon([(px, py), (px + sd * 20 * S, py - 12 * S), (px + sd * 4 * S, py - 2 * S)], fill=(66, 118, 44, 255))
+            R = r.uniform(8, 11) * S
+            if win == 0:
+                for i in range(12):
+                    a = i / 12 * math.tau
+                    d.ellipse([ex + math.cos(a) * R * 0.8 - R * 0.34, ey + math.sin(a) * R * 0.8 - R * 0.34,
+                               ex + math.cos(a) * R * 0.8 + R * 0.34, ey + math.sin(a) * R * 0.8 + R * 0.34], fill=(244, 244, 238, 255))
+                d.ellipse([ex - R * 0.4, ey - R * 0.4, ex + R * 0.4, ey + R * 0.4], fill=(240, 196, 40, 255))
+            elif win == 1:
+                for i in range(7):
+                    a = i / 7 * math.tau
+                    d.ellipse([ex + math.cos(a) * R * 0.5 - R * 0.5, ey + math.sin(a) * R * 0.5 - R * 0.5,
+                               ex + math.cos(a) * R * 0.5 + R * 0.5, ey + math.sin(a) * R * 0.5 + R * 0.5], fill=(250, 210, 36, 255))
+            else:
+                pc = clov[int(r.integers(len(clov)))]
+                for i in range(10):
+                    a = r.uniform(0, math.tau); q = r.uniform(0, R * 0.7)
+                    d.ellipse([ex + math.cos(a) * q - R * 0.4, ey + math.sin(a) * q - R * 0.55, ex + math.cos(a) * q + R * 0.4, ey + math.sin(a) * q + R * 0.55], fill=pc + (255,))
     return cv.resize((C, C), Image.LANCZOS)
 
 
@@ -239,11 +230,11 @@ def dilate_rgb(img):
 
 L24, L14, FO = cutouts("LeafSet024"), cutouts("LeafSet014"), cutouts("Foliage006")
 cells = [
-    twig_card(L24, 80, 120, (0.95, 1.0, 0.8), 0.6, seed=1),
-    twig_card(L14, 80, 115, (0.97, 1.0, 0.85), -0.5, seed=2),
+    twig_card(L24, 620, 27, (0.95, 1.0, 0.8), 0.6, seed=1),
+    twig_card(L14, 620, 27, (0.97, 1.0, 0.85), -0.5, seed=2),
     spruce_card(), pine_card(), thuja_card(),
     grass_card(FO), flower_card(),
-    twig_card(L24, 90, 80, (0.93, 1.0, 0.8), 0.3, seed=3),
+    twig_card(L24, 560, 24, (0.93, 1.0, 0.8), 0.3, seed=3),
 ]
 atlas = Image.new("RGBA", (C * 4, C * 2), (0, 0, 0, 0))
 for k, c in enumerate(cells):

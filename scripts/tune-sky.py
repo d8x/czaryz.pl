@@ -9,9 +9,11 @@ for n in ("sky_1k", "sky_4k"):
     f = ROOT / "public" / "hdri" / f"{n}.jpg"; b = BK / f"{n}.jpg"
     if not b.exists(): shutil.copy(f, b)
     a = np.asarray(Image.open(b).convert("RGB")).astype(np.float32) / 255
-    a = a ** 0.86                                             # lift the dark blue
+    # backup = process-hdri.py output (straight from the Poly Haven source): its sky is lavender-grey. Pull the bluish pixels towards
+    # a clear summer blue (less red, a little less green, more blue) weighted by how blue they are, so white clouds stay neutral.
     lum = a @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
-    a = lum[..., None] + (a - lum[..., None]) * 0.88          # slightly less saturated
-    a = a * np.array([0.97, 1.07, 0.97], dtype=np.float32)    # violet -> sky blue / cyan
+    s = np.clip((a[..., 2] - a[..., 0]) / 0.16, 0, 1)[..., None] ** 0.8
+    a = a * (1 + s * (np.array([0.70, 0.88, 1.12], dtype=np.float32) - 1))
+    a = np.clip(a, 0, 1) ** 0.94
     Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(f, quality=92, subsampling=0, optimize=True)
     print(f, f.stat().st_size // 1000, "KB")
